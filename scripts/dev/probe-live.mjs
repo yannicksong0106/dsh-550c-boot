@@ -13,6 +13,7 @@
  *   node scripts/dev/probe-live.mjs <token> 3850
  */
 import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 
 const TOKEN = process.argv[2]
 const PORT = process.argv[3]
@@ -90,6 +91,48 @@ console.log('tab UEG       :', await readTab())
 console.log('tab 外观 click:', await clickTab('外观'))
 await sleep(900)
 console.log('tab 外观      :', await readTab())
+
+// ── 二维码端到端：填链接 → 生成 → 读状态与 localStorage → 清除 ──
+console.log('QR tab  :', await clickTab('UEG 登录界面'))
+await sleep(900)
+const setInput = async (placeholder, text) => val("(() => { const el = [...document.querySelectorAll('input')].find((i) => i.placeholder === " + JSON.stringify(placeholder) + "); if (!el) return 'no'; const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(el, " + JSON.stringify(text) + "); el.dispatchEvent(new Event('input', { bubbles: true })); return 'ok' })()")
+const clickButton = async (label) => val("(() => { const el = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === " + JSON.stringify(label) + " && b.offsetParent !== null); if (!el) return 'no'; el.click(); return 'ok' })()")
+const qrStatus = async () => val("(() => { const rows = [...document.querySelectorAll('.dsh550c-row')]; const row = rows.find((r) => (r.textContent || '').includes('身份卡二维码')); if (!row) return 'no-row'; const span = row.querySelector('.dsh550c-row-text span'); return span ? span.textContent.trim() : 'no-span' })()")
+
+console.log('QR 输入 :', await setInput('链接 / 文本，留空＝默认装饰码', 'https://example.com/550c'))
+await sleep(400)
+console.log('QR 生成 :', await clickButton('生成'))
+await sleep(2500)
+console.log('QR 状态 :', await qrStatus())
+console.log('QR 存储 :', await val("(() => { const v = localStorage.getItem('dsh-550c-boot:login-qr'); return v ? v.slice(0, 12) + '… (' + v.length + ' chars)' : 'EMPTY' })()"))
+console.log('QR 清除 :', await clickButton('清除'))
+await sleep(800)
+console.log('QR 清除后:', await qrStatus())
+
+// ── 图片识别：页内生成二维码 PNG → 构造 File → 触发 change → 读状态 ──
+const imageResult = await val("(async () => { const wait = (ms) => new Promise((r) => setTimeout(r, ms)); if (typeof window.qrcode !== 'function') { await new Promise((res, rej) => { const s = document.createElement('script'); s.src = '/ueg/assets/qrcode-gen.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s) }) } const qr = window.qrcode(0, 'M'); qr.addData('https://example.com/from-image', 'Byte'); qr.make(); const n = qr.getModuleCount(), scale = 8, margin = 4, size = (n + margin * 2) * scale; const c = document.createElement('canvas'); c.width = size; c.height = size; const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, size, size); ctx.fillStyle = '#000'; for (let y = 0; y < n; y += 1) for (let x = 0; x < n; x += 1) if (qr.isDark(y, x)) ctx.fillRect((x + margin) * scale, (y + margin) * scale, scale, scale); const url = c.toDataURL('image/png'); const row = [...document.querySelectorAll('.dsh550c-row')].find((r) => (r.textContent || '').includes('身份卡二维码')); if (!row) return 'no-row'; const input = row.querySelector('input[type=file]'); if (!input) return 'no-input'; const blob = await (await fetch(url)).blob(); const file = new File([blob], 'qr-test.png', { type: 'image/png' }); const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files; input.dispatchEvent(new Event('change', { bubbles: true })); await wait(50); return 'dispatched' })()")
+console.log('QR 图片注入:', imageResult)
+await sleep(5000)
+console.log('QR 图片状态:', await qrStatus())
+console.log('QR 回填内容:', await val("(() => { const el = [...document.querySelectorAll('input')].find((i) => i.placeholder === '链接 / 文本，留空＝默认装饰码'); return el ? el.value : 'no-input' })()"))
+
+// ── 头像上传：构造 File → 触发 change → 看预览与存储 ──
+const photoResult = await val(`(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#e8a020'; ctx.fillRect(0, 0, 64, 64)
+  const blob = await (await fetch(c.toDataURL('image/png'))).blob()
+  const file = new File([blob], 'avatar.png', { type: 'image/png' })
+  const input = [...document.querySelectorAll('input[type=file]')].find((i) => i.closest('.dsh550c-card-fields'))
+  if (!input) return 'no-input'
+  const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  await wait(900)
+  const preview = [...document.querySelectorAll('img')].some((i) => i.alt === '头像预览')
+  const saved = localStorage.getItem('dsh-550c-boot:login-photo')
+  return JSON.stringify({ preview, saved: saved ? saved.slice(0, 24) + '… (' + saved.length + ' chars)' : 'EMPTY' })
+})()`)
+console.log('头像上传  :', photoResult)
 
 console.log('errors :', errors.length ? JSON.stringify(errors.slice(0, 6), null, 1) : '(none containing 550c)')
 

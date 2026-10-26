@@ -511,5 +511,11 @@ check('first frame retires in the mounting task', CLIENT.includes('if (!uegOwnsF
 check('login offers exactly off and ueg', CLIENT.includes("LOGIN_VALUES = ['off', 'ueg']"))
 check('terminal phase is documented as legacy', CLIENT.includes('当前不可达'))
 
+// 二维码：加载器、编码器、解码器三个都在，且两条路径都真的调了加载器。
+// 这条是 0.5.2 的回归看门人 —— 当时定义被删掉，调用点还在，静态"符号存在"检查没抓到。
+check('qr script loader is defined', /function loadQrScript\(/.test(CLIENT))
+check('qr generation loads its encoder', CLIENT.includes("loadQrScript('qrcode-gen.js')"))
+check('qr recognition loads its decoder', CLIENT.includes("loadQrScript('jsqr.js')"))
+
 console.log(failures === 0 ? '\nall cases pass' : `\n${String(failures)} FAILURES`)
 process.exitCode = failures === 0 ? 0 : 1

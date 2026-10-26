@@ -191,6 +191,34 @@ const QR_DECODE_TARGETS = [900, 700, 1100, 1400]
 const CARD_PHOTO_AFTER = 'post'
 
 /**
+ * 按需加载插件自己的二维码脚本（编码器 / 解码器）。
+ *
+ * 这两个脚本住在插件静态目录里（宿主以 /ueg/assets/ 提供），登录动画页不会加载它们，
+ * 只有设置页真的要用时才拉。同一个脚本只插一次：`data-dsh550c-qr` 是去重标记。
+ *
+ * 【回归记录 2026-10-26】0.5.2 拆 LoginRow 时，这个函数原本是组件内的 const，
+ * 被整段删掉却没搬到模块级 —— 结果链接生成与图片识别全废（调用点还在，定义没了）。
+ * 现在放在模块级；test-host 有一条断言钉着"定义必须存在"。
+ */
+function loadQrScript(name) {
+  return new Promise((resolve, reject) => {
+    const url = '/ueg/assets/' + name
+    const exist = document.querySelector('script[data-dsh550c-qr="' + name + '"]')
+    if (exist) {
+      resolve()
+      return
+    }
+    const el = document.createElement('script')
+    el.src = url
+    el.async = true
+    el.setAttribute('data-dsh550c-qr', name)
+    el.onload = () => resolve()
+    el.onerror = () => reject(new Error('加载失败：' + url))
+    document.head.appendChild(el)
+  })
+}
+
+/**
  * 从一张图片里识别二维码。**不碰组件状态**：输入 File，返回结果。
  *
  * 抽出来的原因：多尺度重试是本文件最值得单测的一段逻辑
