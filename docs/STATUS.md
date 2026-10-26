@@ -1,6 +1,6 @@
 # DSH 550C 启动动画 —— 项目现状
 
-> 最后更新：2026-10-23
+> 最后更新：2026-10-26
 > 主仓库：`F:\项目\dsh-start`
 > 试装副本：`F:\项目\dsh-start-web`
 
@@ -9,10 +9,40 @@
 ## 一、当前状态
 
 ```
-版本        0.5.2（**已发布** 2026-10-24 21:20 CST；本轮以「代码结构」为看点）
-远端 main   62f9fa5（落后本地，推送被 hosts 挡住）
-npm         dsh-550c-boot@0.5.0
-tag         v0.5.0 → 97a3f8a
+版本        0.5.3（本地，**未发布**：二维码加载器修复 + 点阵铺满 + 后台停配音）
+npm         latest = 0.5.2（0.5.3 曾在 10-26 误发，已 deprecate，待网页端删除）
+远端 main   df7d202（本地领先）
+皮肤        dsh-550c-skin@0.1.0-beta.4（本地，未发布：性能版 + TPS 读数适配）
+DSH 兼容    0.2.1-rc.3 已实测通过（见下节）
+```
+
+### DSH 0.2.1-rc.3 兼容性（2026-10-26）
+
+从 rc.2 升到 rc.3 后逐个接口面核对，结论：**不需要改代码**，只有一处历史差异已经在
+0.1.0-beta.4 里补过。
+
+| 依赖面 | 状态 |
+|---|---|
+| `window.__ModuleLoader__`（客户端加载器） | `dsh-client-modules/lib/client.js` 两版 sha256 相同 |
+| `webserver/index-inject`（片头样式/脚本注入行） | `dsh-host-webserver/lib/index.js` 两版相同 |
+| 设置页插槽 `settings.section` / `settings.general.item` | rc.3 仍在；section id `550c` 无冲突 |
+| 主题服务 `getTheme() → { active, preference }` | 成员齐全，皮肤实测能挂上 |
+| `[data-composer-input]` / `[data-composer-card]` / `[data-chat-flow]` / `[data-composer-seat]` | 都在（conversation / chat 包） |
+| `[data-chat-running]` / `[data-streaming]` / `[data-state]` | 都在（chat 包） |
+| `[class*="_triggerEffort"]` / `_cellLabel` / `_trailing` | 都在（model-selection / conversation / input-trigger） |
+| `[data-composer-stats]`（TPS 读数锚点） | **rc.2 起就没有了**；皮肤 0.1.0-beta.4 已改成按 `tok/s` 文案兜底 |
+| `/ueg/` 路由（host 半边伺服 UEG 页） | HTTP 200，80 KB，页面正常挂载 |
+
+实测（用 rc.3 自带的 `dsh` 可执行文件起 web 实例，不是 npm 缓存里的旧版）：
+
+```
+片头        1.2s 挂载 → 7.2s 拆净
+设置页      550C 三个页签 5/2/1 行，控件齐全
+二维码      生成 25x25 / 识别回填 / 清除 全通
+头像        预览 + 落库 全通
+皮肤        data-550c 挂上、CRT 层、95 格点阵、TPS、算力荷载（读到 Low）
+UEG 相位    iframe 挂载、act2 播放、点阵 146x146
+控制台      无 550c 相关报错
 ```
 
 ### 0.5.2 代码结构重构（2026-10-23）

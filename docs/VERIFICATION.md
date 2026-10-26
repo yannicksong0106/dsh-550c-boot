@@ -80,3 +80,31 @@ node scripts/verify.mjs --url '…' --mode full  --at 3000 --skip       # 跳过
 
 > web profile 首次启动会串联几个引导弹窗（内测声明 → API Key），它们盖在整个 shell 之上，
 > 所以全新 profile 下动画会被弹窗挡住。桌面 profile 的引导已经走完，不存在这个问题。
+
+## DSH 0.2.1-rc.3 兼容性回归（2026-10-26）
+
+桌面端自带的运行时里就有可执行入口，**不要用 npm 缓存里的旧 dsh**：
+
+```powershell
+$env:ELECTRON_RUN_AS_NODE = '1'
+& "C:\Users\Song\AppData\Local\Programs\DeepSeek Harness\DeepSeek Harness.exe" `
+  "C:\Users\Song\AppData\Local\Programs\DeepSeek Harness\resources\app.asar\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js" `
+  --profile web --port 3901 --no-open
+```
+
+（`app.asar` 里的 JS 只有 Electron 的 Node 能 require，系统 node 会报 MODULE_NOT_FOUND。）
+
+拿输出里的 token 跑 `node scripts/dev/probe-live.mjs <token> <port>`，再核对：
+
+```
+build            0 错
+test-host        107 断言 / 0 失败
+skin contract    11 项全过
+harness          76 断言 / 17 用例
+skin tests       24 项全过
+真机探针         片头 / 三个页签 / 二维码生成识别清除 / 头像 全通
+皮肤              data-550c 挂载、CRT、95 格点阵、TPS、算力荷载均正常
+UEG 相位           iframe 挂载、act2 播放、点阵 146x146
+```
+
+接口面比对结论见 `docs/STATUS.md` 的「DSH 0.2.1-rc.3 兼容性」一节。
