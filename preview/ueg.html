@@ -462,13 +462,18 @@
     color:rgba(238,243,248,.45);text-transform:uppercase}
   .fields b{font-size:12.5px;font-weight:500;color:var(--ink);letter-spacing:.02em}
   /* 二维码：用 CSS grid 画点阵，图案由证件编号决定（同一张卡永远一样） */
-  .qr{display:grid;gap:2px;padding:8px;border:1px solid rgba(238,243,248,.24);
-    background:rgba(8,10,14,.5);opacity:0;justify-self:end}
+  .qr{display:grid;gap:1px;padding:0;border:1px solid rgba(238,243,248,.24);
+    background:rgba(8,10,14,.5);opacity:0;justify-self:end;
+    /* 21×21 必须正好铺满 146 的框（box-sizing 后内容 144）：
+       原来写死 4px 格子 + 2px 间距 = 124px，右边和下边各空 20px，看着像没填满。 */
+    width:146px;height:146px;box-sizing:border-box;
+    grid-template-columns:repeat(21,1fr);grid-template-rows:repeat(21,1fr)}
   .stage.play .qr{animation:l-line 380ms ease-out 1.9s both}
-  .qr i{width:4px;height:4px;display:block;background:transparent}
+  .qr i{width:100%;height:100%;display:block;background:transparent}
   .qr i.on{background:#eef3f8}
-  .qr{width:146px;height:146px;padding:0;box-sizing:border-box}
-  .qrCanvas{display:block;width:146px;height:146px}
+  /* 画布内部分辨率仍是 146（静区按它算），显示尺寸跟随内容框（146 − 2px 边框 = 144），
+     否则会盖住边框、右侧溢出 1px。 */
+  .qrCanvas{display:block;width:100%;height:100%}
   .idcard2 .idHead2{padding-bottom:12px}
 
 
@@ -1306,6 +1311,26 @@ var barsSettleAt = 0
   })
   document.addEventListener('touchstart', unlock, { passive: true })
 
+  /* 可见性守卫：窗口切到后台时把配音停掉。
+     后台标签页会节流 setTimeout、停掉 requestAnimationFrame —— 画面停住，
+     但音频播放不受这套节流，于是就成了「只听见配音、看不到动画」。
+     回到前台时，如果还卡在门口（自动推进的定时器被节流错过了），立刻补上。 */
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      try {
+        if (activeAudio !== null) activeAudio.pause()
+      } catch {
+        /* 没在播 */
+      }
+      return
+    }
+    const ready = document.querySelector('.stage.gate-ready') !== null
+    if (!gateOpened && ready) {
+      gateOpened = true
+      runAct2()
+    }
+  })
+
   /* 第一幕节拍：动画自己走，配音跟着画面起。
      台本已精简到 5 句，第一幕只有第 1 句（0s 起）——
      原来第 2 句排在 3s，现在它是"点按后终端拉起"那一拍，故不在此处。 */
@@ -1474,6 +1499,9 @@ function resetBars() {
     qrBox.textContent = ""
     qrBox.style.padding = "0"
     qrBox.style.gap = "0"
+    // 默认点阵把容器设成了 21 列 grid；画布只有一个子节点，留在 grid 里会被塞进一格（实测 7px）。
+    // 自定义路径改成块级，画布按内容框铺满（146 − 2px 边框）。
+    qrBox.style.display = "block"
     qrBox.appendChild(canvas)
     return true
   }
@@ -1485,7 +1513,7 @@ function resetBars() {
   const qrCustom = drawCustomQr(readQrPayload())
   /* 二维码：由证件编号决定的点阵（同一张卡永远一样），带三个定位角 */
     const qr = document.getElementById('idQr')
-    if (qrCustom === false) qr.style.gridTemplateColumns = 'repeat(21, 4px)'
+    // 列宽/行高由 CSS 的 repeat(21,1fr) 决定 —— 写死像素会填不满框（0.5.2 的观感问题）。
     let seed = 0
     for (const char of serial) seed = (seed * 31 + char.charCodeAt(0)) % 100000
     const rnd = () => {

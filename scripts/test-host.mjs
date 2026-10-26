@@ -517,5 +517,13 @@ check('qr script loader is defined', /function loadQrScript\(/.test(CLIENT))
 check('qr generation loads its encoder', CLIENT.includes("loadQrScript('qrcode-gen.js')"))
 check('qr recognition loads its decoder', CLIENT.includes("loadQrScript('jsqr.js')"))
 
+// 身份卡默认点阵必须铺满 146 的框：写死 4px 格子 + 2px 间距 = 124，四边各空 20px。
+const uegHtml = readFileSync(resolve(here, '../preview/ueg.html'), 'utf8')
+check('default qr grid stretches to the frame', uegHtml.includes('grid-template-columns:repeat(21,1fr)'))
+check('default qr grid no longer pins 4px cells', !uegHtml.includes("repeat(21, 4px)"))
+
+check('ueg page stops voice when hidden', uegHtml.includes("document.addEventListener('visibilitychange'"))
+check('ueg page catches up when visible again', uegHtml.includes('if (!gateOpened && ready)'))
+
 console.log(failures === 0 ? '\nall cases pass' : `\n${String(failures)} FAILURES`)
 process.exitCode = failures === 0 ? 0 : 1
