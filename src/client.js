@@ -33,6 +33,13 @@ const CANCELLED = Symbol('dsh-550c-cancelled')
 /** How long the whole hand-off takes: the content fade (200 ms) plus the delay
  *  and the backdrop fade (200 + 420 ms). Must match :host(.dsh550c-out). */
 const FADE_MS = 620
+/**
+ * 片头**正常播完**时的音乐淡出时长（issue #10）。
+ *
+ * 比画面长得多：画面 620ms 收干净，声音再用 2.5 秒退场。跳过（Esc / 点击）
+ * 不适用——那时用户是要立刻进去，声音多留一秒都是干扰，仍旧 620ms。
+ */
+const BOOT_TAIL_FADE_MS = 2500
 const ROW_STYLE_ID = 'dsh-550c-boot-row-style'
 /** Handshake with the host half's first frame (see endFirstFrame + lib/index.js). */
 const FIRST_FRAME_GLOBAL = '__dsh550cFirstFrame'
@@ -555,7 +562,7 @@ function createOverlaySession(mode, host, dragBand) {
     // 片头结束 = 音乐淡出的起点。渐弱比片头自己的 620ms 长，
     // 免得音乐在画面消失的那一刻硬切（硬切会爆音）。
     // 这条路径是片头唯一的收口 —— 播完、Esc 跳过、点击跳过、看门狗兜底都汇到这儿。
-    fadeOutBootMusic(FADE_MS)
+    fadeOutBootMusic(reason === 'played' ? BOOT_TAIL_FADE_MS : FADE_MS)
     host.classList.add('dsh550c-out')
     record.fadeTimer = window.setTimeout(record.dispose, FADE_MS + 40)
   }

@@ -10,3 +10,11 @@ Thumbs.db
 
 # 开发期的临时脚本与截图（不参与发布）
 _dev/
+
+# 本机下载物：npm 包缓存、Remotion 试验工程、drawai 解包。都不进仓库。
+.npm-cache/
+vendor/
+
+# 画布与视频工程（DrawAI 生成物，不进仓库）
+*.drawai
+.out/
