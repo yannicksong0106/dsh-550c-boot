@@ -1,6 +1,6 @@
 {
   "name": "dsh-550c-boot",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "description": "550C 开机动画 + 登录授权界面：启动时播放 550C 片头，之后可走一段可交互的访问授权（UEG 联合政府 / 550C 控制终端两套主题），点击或 Enter 推进、Esc 跳过；通用设置里可切换或关闭。",
   "type": "module",
   "main": "./lib/index.js",
@@ -139,7 +139,7 @@
     "extract": "node scripts/extract.mjs",
     "build": "node scripts/extract.mjs && node scripts/build.mjs",
     "check": "node --check lib/client.js && node --check lib/index.js",
-    "test": "node scripts/test-host.mjs && node scripts/check-skin-contract.mjs",
+    "test": "node scripts/test-host.mjs && node scripts/check-skin-contract.mjs && node scripts/check-reduced-motion.mjs",
     "test:harness": "node scripts/harness/build.mjs && node scripts/harness/run.mjs",
     "verify": "npm run build && npm run check && npm test && npm run test:harness",
     "prepublishOnly": "node scripts/extract.mjs && node scripts/build.mjs && node --check lib/client.js && node --check lib/index.js",

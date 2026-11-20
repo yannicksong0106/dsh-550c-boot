@@ -167,13 +167,7 @@
   @keyframes l-settle{0%{transform:translate(-50%,-50%) scale(1.014)}
     100%{transform:translate(-50%,-50%) scale(1)}}
 
-  @media (prefers-reduced-motion: reduce){
-    .stage.play *{animation:none !important}
-    .seal{opacity:1;clip-path:none;transform:none}
-    .lockWrap{opacity:1}
-    .lock{clip-path:none}
-    .corner{opacity:.8}
-  }
+  
 
   /* ═══ 第二幕：550C 核验 ═══════════════════════════════════════════════
      拍序：极快淡出 → 550C 正在核验身份 → 右侧拼装身份许可卡 →
@@ -263,10 +257,7 @@
     width:min(74vw,1080px);opacity:0}
   .finale img{width:100%;display:block}
 
-  @media (prefers-reduced-motion: reduce){
-    .verify li,.idcard,.idPhoto,.idMeta .name,.idMeta .en,.idRow,.idFoot,.globePos{opacity:1 !important;animation:none !important}
-    .idcard{clip-path:none !important}
-  }
+  
 
   /* ═══ 第二幕 v2：布局重做（覆盖上面的初版规则）══════════════════════════
      左上：550C 大字 + 正在核验身份；其下：服务器员工数据读取/比对面板（逐行滚出）
@@ -384,11 +375,7 @@
     margin-top:8px;text-transform:uppercase;white-space:nowrap}
   .globePos2 .pct{font-family:var(--mono);font-size:10px;letter-spacing:.16em;color:var(--dim);margin-top:6px}
 
-  @media (prefers-reduced-motion: reduce){
-    .brand550,.readPanel,.idcard2,.idPhoto2,.idMeta2 .name,.idMeta2 .en,.idRow2,.idFoot2,.globePos2{opacity:1 !important;animation:none !important}
-    .idcard2{clip-path:none !important}
-    .idcard2::before,.idcard2 .scan,.idPhoto2::after{animation:none !important;display:none !important}
-  }
+  
 
   /* ═══ 第二幕 v3：左 1/4 终端 · 中 1/2 员工卡 · 右 1/4 地球 ═══════════════
      终端参考皮肤里对话框那个 550C：点阵字形 + 流式输出的代码加载动画。
@@ -533,6 +520,38 @@
   }
   @media (max-width: 1080px) {
     .layout2 { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* ═══ 无障碍：系统开了「减少动画」时的收尾态（issue #11）═════════════════
+     旧写法是 `animation:none !important` 加一张类名名单。名单永远追不上新加的
+     元素 —— 第二幕 v3 的 .term / .idMain / .fields / .qr / .gate 全漏了，
+     而这些元素基础态是 opacity:0、靠动画升到 1：动画一关就永久透明，
+     整页信息凭空消失。
+
+     现在改成"把动画时间压到 1ms 走完"：终态由 keyframes 自己给（它们都是 both），
+     不再依赖任何名单。下面那张名单只是保险，漏掉的新元素也能靠这一条走完。 */
+  @media (prefers-reduced-motion: reduce){
+    .stage.play, .stage.play *{
+      animation-duration: 1ms !important;
+      animation-delay: 0ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+      transition-delay: 0ms !important;
+    }
+    .verify li,.idcard,.idPhoto,.idMeta .name,.idMeta .en,.idRow,.idFoot,.globePos,
+    .brand550,.readPanel,.idcard2,.idPhoto2,.idMeta2 .name,.idMeta2 .en,.idRow2,.idFoot2,.globePos2,
+    .term,.idMain .name,.idMain .en,.fields div,.qr,.gate,.stamp,
+    .globePos .word,.globePos .env,.globePos .pct,
+    .globePos2 .word,.globePos2 .env,.globePos2 .pct{
+      opacity:1 !important;
+    }
+    .gate{pointer-events:auto !important}
+    .idcard,.idcard2,.lock,.stamp{clip-path:none !important}
+    /* 徽记在第一幕是"擦出 → 淡出"，终态是退场。
+       旧规则写 transform:none，把居中用的 translate(-50%,-50%) 一起抹了，
+       徽记会偏到右下角 —— 这条不需要，删掉。 */
+    .seal{opacity:0 !important}
+    .corner{opacity:.8 !important}
   }
 </style>
 </head>

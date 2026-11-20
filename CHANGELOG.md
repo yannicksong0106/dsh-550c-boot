@@ -2,6 +2,36 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号用 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.5.6] - 2026-11-20
+
+修 UEG 授权页在「减少动画」系统设置下**整页信息消失**的 bug（报告：@ZiyangSong 环境实测）。
+
+### 修复
+
+- **Windows 关了「动画效果」→ UEG 页字段/终端/二维码/授权按钮全部不可见。**
+
+  `prefers-reduced-motion: reduce` 的兜底原来写的是 `animation:none !important`
+  加一张**类名名单**。名单停在第一幕和 v2 卡片，第二幕 v3 的新元素
+  （`.term` / `.idMain .name` / `.en` / `.fields div` / `.qr` / `.gate` / `.stamp`）
+  一个都没覆盖 —— 而它们的基础态就是 `opacity:0`，靠动画升到 1。
+  动画被关掉，它们就永久停在透明。
+
+  现在改成**把动画时间压到 1ms 走完**（`animation-duration:1ms; animation-delay:0s`）：
+  终态由 keyframes 自己给（相关动画都带 `both`），不再依赖任何名单。
+  名单只作保险，并已补齐 v3 的全部可见元素。
+
+- **徽记偏到右下角**：旧兜底里的 `.seal{transform:none}` 把居中用的
+  `translate(-50%,-50%)` 一起抹了。这条本来就不需要，已删；
+  实测居中度 (785, 403) vs 视口中心 (785, 402.5)。
+
+- **第一幕三阶段同台堆叠**：动画关死后徽记 / 联合政府 / 按钮同时常显，
+  白徽记压住按钮导致「授权登录按钮消失」。现在终态是"徽记退场、其余在场"。
+
+### 新增
+
+- `scripts/check-reduced-motion.mjs`：静态守住三条 —— reduce 块只能有一个、
+  不许出现 `animation:none`、必须压时长且覆盖 v3 的可见类名。已并入 `npm test`。
+
 ## [0.5.5] - 2026-11-15
 
 回应 issue #10：画面结束之后，声音再慢慢退。
