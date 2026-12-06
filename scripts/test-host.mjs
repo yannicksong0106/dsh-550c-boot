@@ -9,7 +9,7 @@
  * without a running profile: the mirror-first lookup and its fallback, the
  * desktop-profile refusal, the install argv, and the routes that get registered.
  */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -321,7 +321,9 @@ console.log('\nplugin wiring')
   const paths = routes.map((route) => `${route.kind} ${route.path}`)
   check(
     'registers the check and the update route',
-    paths.includes('exact /dsh-550c-boot/update') && paths.includes('exact /dsh-550c-boot/update/apply'),
+    paths.includes('prefix /ueg') &&
+      paths.includes('exact /dsh-550c-boot/update') &&
+      paths.includes('exact /dsh-550c-boot/update/apply'),
     paths.join(', '),
   )
   check('both handlers are functions', routes.every((route) => typeof route.handler === 'function'))
@@ -371,17 +373,35 @@ check(
   regionOf('src/panel.js').includes('dsh550cSkinInstalled()') && !regionOf('src/panel.js').includes('__dsh550c'),
 )
 const claimRegion = regionOf('src/client.js')
-// 页面归属：皮肤【不】声明 settings.section（它自己的测试里有一条断言钉着这件事），
-// 所以 boot 必须无条件声明 —— 一旦写成「皮肤在场就让位」，两边都装时整页消失。
+// 页面归属：平等选举。皮肤与 boot 都可能先加载，所以两边都必须在同一轮里 claim，
+// 且【不许】拿皮肤在场与否去 gate —— 让位的结果是两边都装时整页消失。
 /** 只取 installPageClaim 自己的函数体：别的函数里出现皮肤判定是正常的。 */
 const claimBody = CLIENT.slice(CLIENT.indexOf('function installPageClaim('), CLIENT.indexOf('function installLoginWithoutSplash('))
 check(
-  'page claim is unconditional (skin presence must not gate it)',
-  claimBody.includes("ctx.slots.inject('settings.section'") && !claimBody.includes('dsh550cSkinInstalled'),
+  'page claim goes through the shared coordinator',
+  claimBody.includes('dsh550cClaimPage(ctx') && !claimBody.includes('dsh550cSkinInstalled'),
   claimBody.includes('dsh550cSkinInstalled') ? 'claim still gated on the skin' : 'ok',
 )
 check('page claim leaves no timer behind', !claimBody.includes('setInterval'))
-check('splash duration is measured, not hardcoded', claimRegion.includes('readSplashMs(mode)') && claimRegion.includes('rememberSplashMs(mode'))
+check(
+  'page contract region is in the bundle, before panel and client',
+  CLIENT.includes('//#region src/page-contract.js') &&
+    CLIENT.indexOf('//#region src/page-contract.js') < CLIENT.indexOf('//#region src/panel.js') &&
+    CLIENT.indexOf('//#region src/page-contract.js') < CLIENT.indexOf('//#region src/client.js'),
+)
+const contractRegion = regionOf('src/page-contract.js')
+check('contract declares the three stable slots', ['settings.550c.item', 'settings.550c.anim.550c', 'settings.550c.anim.ueg'].every((slot) => contractRegion.includes("'" + slot + "'")))
+check('contract declares no orbit slot', !contractRegion.includes('settings.550c.anim.orbit'))
+check('contract exposes the public coordinator key', contractRegion.includes("'__dsh550cSettingsPage'"))
+check('contract re-elects when the owner leaves', contractRegion.includes('function dsh550cPageElect(') && contractRegion.includes('dsh550cPageElect()'))
+check('duplicate registration never throws', contractRegion.includes('function dsh550cSafeRegister(') && contractRegion.includes('catch (error)'))
+check('the master-slave general fallback is gone', !CLIENT.includes("name: 'settings.general.item'"), 'still registering into the shared General ledger')
+check('boot rows only touch the series slots', !claimRegion.includes("name: 'settings.550c.item', id: 'boot-550c'"))
+check('page shell keeps tablist / tab / tabpanel', contractRegion.includes("role: 'tablist'") && contractRegion.includes("role: 'tab'") && contractRegion.includes("role: 'tabpanel'"))
+check('splash fade uses the measured duration for the selected version',
+  claimRegion.includes('scheduleBootFade(Math.round(readSplashMs(mode) / speed))') &&
+  claimRegion.includes("reason === 'played' && record.startedAt > 0") &&
+  claimRegion.includes('rememberSplashMs(mode, (performance.now() - record.startedAt) * (record.speed || DEFAULT_SPEED))'))
 
 // ── 组件预算：拆开的壳不许再长回去 ──────────────────────────────────────────
 // 巨型函数是这轮的主要债务。断言行数不是为了"好看"：外壳一旦重新长到 200 行，
@@ -442,6 +462,7 @@ const FEATURES = [
   ['窗口拖拽带', 'dsh550c-dragband'],
   ['四套配色', "SCHEME_VALUES = ['amber', 'green', 'cyan', 'white']"],
   ['配色落到 data-scheme', 'host.dataset.scheme'],
+  ['片头播放倍速', 'SPEED_VALUES = [0.75, 1, 1.5, 2, 3]'],
   ['开机音乐导入', 'importBgmFile'],
   ['曲目试听', 'previewBgm'],
   ['曲目重命名', 'commitRename'],
@@ -461,6 +482,8 @@ const FEATURES = [
   ['头像缩略存储', "toDataURL('image/jpeg', 0.85)"],
   ['自动播放开关', 'LOGIN_AUTOPLAYS'],
   ['配音三档', 'LOGIN_VOICES'],
+  ['UEG 配音语言切换（英文 / 中文）', 'LOGIN_VOICE_LANGS'],
+  ['UEG 背景音乐与人声闪避', 'function duckUegMusic('],
   ['登录档位白名单', "LOGIN_VALUES = ['off', 'ueg']"],
   ['iframe 头像递送', 'ueg:need-photo'],
   ['iframe 二维码递送', 'ueg:need-qr'],
@@ -482,7 +505,7 @@ check('apply is a 15-line entry point', applyLines < 40, String(applyLines) + ' 
 check('settings rows installer exists', CLIENT.includes('function installSettingsRows(ctx)'))
 check('page claim installer exists', CLIENT.includes('function installPageClaim(ctx)'))
 check('login-without-splash installer exists', CLIENT.includes('function installLoginWithoutSplash(ctx)'))
-check('teardown installer exists', CLIENT.includes('function installTeardown(ctx)'))
+check('teardown installer exists', CLIENT.includes('function installTeardown(ctx, releaseRows, releasePage)'))
 const versionRowLines = spanLines(CLIENT, 'function VersionRow()', 'function useVersionCheck(')
 // 90 而不是 60：这一版是纯 createElement 的 markup（没有 JSX），逻辑已经全在 hook 里，
 // 剩下的行数就是「标题 + 描述 + 两个按钮」的字面量。再往上加才说明有人又塞逻辑回来了。
@@ -491,11 +514,13 @@ check('version note is a pure function', CLIENT.includes('function versionNote(v
 check('version row state lives in a hook', CLIENT.includes('function useVersionCheck()'))
 
 // 片头挂载 / 卸载：两条路径各一条断言，防止拆分时把某一半弄丢
-const overlayLines = spanLines(CLIENT, 'function mountOverlay(force)', 'function buildOverlayShell(')
+const overlayLines = spanLines(CLIENT, 'function mountOverlay(force)', 'function overlayMountSteps(')
 check('mountOverlay is an entry point, not the whole splash', overlayLines < 60, String(overlayLines) + ' lines')
-check('overlay DOM assembly is its own function', CLIENT.includes('function buildOverlayShell(mode)'))
-check('overlay lifecycle is its own function', CLIENT.includes('function createOverlaySession(mode, host, dragBand)'))
-check('overlay timeline is its own function', CLIENT.includes('function startOverlayShow(record, mode)'))
+check('mount steps are declared once, apart from the entry point', CLIENT.includes('function overlayMountSteps(mode, force)'))
+check('mount steps route through the shared failsafe orchestrator', CLIENT.includes('mountSplashSafely(overlayMountSteps(mode, force))'))
+check('overlay DOM assembly is its own function', CLIENT.includes('function buildOverlayShell('))
+check('overlay lifecycle is its own function', CLIENT.includes('function createOverlaySession('))
+check('overlay timeline is its own function', CLIENT.includes('function startOverlayShow('))
 check(
   'mount path appends both nodes',
   CLIENT.includes('document.body.appendChild(host)') && CLIENT.includes('document.body.appendChild(dragBand)'),
@@ -504,7 +529,7 @@ check(
   'unmount path removes both nodes and clears the live handle',
   CLIENT.includes('dragBand.remove()') && CLIENT.includes('host.remove()') && CLIENT.includes('if (liveOverlay === record) liveOverlay = null'),
 )
-check('first frame retires in the mounting task', CLIENT.includes('if (!uegOwnsFirstFrame) endFirstFrame()'))
+check('first frame retires in the mounting task', CLIENT.includes("endFirstFrame('splash-mounted')"))
 
 // 登录档位：只开放「关闭 / UEG」。终端档（mountTerminalGate）是 0.4 之前的遗留实现，
 // 当前 UI 不可达；这条断言把产品决定钉住 —— 想重新开放它，先改这里，再补全流程探针。
@@ -524,6 +549,43 @@ check('default qr grid no longer pins 4px cells', !uegHtml.includes("repeat(21, 
 
 check('ueg page stops voice when hidden', uegHtml.includes("document.addEventListener('visibilitychange'"))
 check('ueg page catches up when visible again', uegHtml.includes('if (!gateOpened && ready)'))
+check('ueg id card wipes clip-path open instead of staying clipped', uegHtml.includes('.stage.play .idcard2{animation:l-card'))
+check('550c intro scales timing with playback speed', CLIENT.includes('function SpeedRow()') && CLIENT.includes("'--dsh550c-speed'"))
+// UEG 徽记、锁定版式与 MiMo 合成女声/男声 WAV 随包发布；缺失时回落系统 TTS。
+for (const asset of ['ueg-seal-white.png', 'ueg-lockup-white.png']) {
+  check('ueg page references bundled asset: ' + asset, uegHtml.includes('assets/' + asset))
+  check('ueg asset exists on disk: ' + asset, existsSync(resolve(here, '../preview/assets', asset)))
+}
+for (const variant of ['female', 'male', 'zh-female', 'zh-male']) {
+  for (let i = 1; i <= 5; i += 1) {
+    const wav = `voice-${variant}-${String(i)}.wav`
+    check('ueg voice wav exists on disk: ' + wav, existsSync(resolve(here, '../preview/voice', wav)))
+  }
+}
+check('login voice selector exposes off/female/male', CLIENT.includes("id: 'female', label: '女声'") && CLIENT.includes("id: 'male', label: '男声'"))
+check('login voice language exposes en/zh', CLIENT.includes("id: 'en', label: '英文'") && CLIENT.includes("id: 'zh', label: '中文'"))
+check('ueg iframe forwards selected voice variant and language', CLIENT.includes("params.set('voice', voiceChoice)") && CLIENT.includes("params.set('lang', 'zh')"))
+check('ueg music row and ducking bridge exist', CLIENT.includes('function UegMusicRow()') && CLIENT.includes('duckUegMusic(true)') && uegHtml.includes("notifyParent('ueg:voice-start')"))
+check('ueg voice falls back to system speech', uegHtml.includes('function speakLine(n)') && uegHtml.includes('new SpeechSynthesisUtterance'))
+check('ueg voice failure cannot stall the timeline', uegHtml.includes("audio.addEventListener('error', fallback") && uegHtml.includes('fallback()'))
+
+// Orbit 发布隔离看门人：开发态源码与预览页仅限本机开发存在，bundle、设置页与宿主路由
+// 一处都不能引用它；否则未授权的几何/UI 会随 npm 包或公开仓库发布。
+const orbitSourcePath = resolve(here, '../src/orbit-boot.js')
+if (existsSync(orbitSourcePath)) {
+  const orbitSource = readFileSync(orbitSourcePath, 'utf8')
+  check('orbit development source is retained', orbitSource.includes('function mountOrbitCinema'))
+}
+if (existsSync(resolve(here, '../preview/orbit'))) {
+  check('orbit page is retained for development only', existsSync(resolve(here, '../preview/orbit/index.html')))
+}
+check('orbit source is excluded from the bundle', !CLIENT.includes('//#region src/orbit-boot.js'))
+for (const forbidden of ['mountOrbitCinema', 'OrbitRow', 'readOrbitMode', 'writeOrbitMode', 'dsh550c-orbit-cinema']) {
+  check('bundle does not publish orbit symbol: ' + forbidden, !CLIENT.includes(forbidden))
+}
+check('settings panel does not expose orbit', !regionOf('src/panel.js').includes('orbit'))
+check('host does not register the orbit route', !source.includes("path: ORBIT_PREFIX") && !source.includes('function orbitHandler'))
+check('host first frame does not read orbit preference', !source.includes('dsh-550c-boot:orbit-mode'))
 
 console.log(failures === 0 ? '\nall cases pass' : `\n${String(failures)} FAILURES`)
 process.exitCode = failures === 0 ? 0 : 1

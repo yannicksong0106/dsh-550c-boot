@@ -20,6 +20,7 @@
       const mode = params.get('mode') || 'simple'
       const next = params.get('next')
       localStorage.setItem('dsh-550c-boot:mode', mode)
+      if (params.has('retiredPreference')) localStorage.setItem('dsh-550c-boot:animation-version', 'modern')
       document.body.textContent = 'seeded ' + mode
       if (next !== null) location.replace(next)
     </script>

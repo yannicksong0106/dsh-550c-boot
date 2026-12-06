@@ -8,43 +8,100 @@
  * that a page does not:
  *
  *   - every lookup is rebound to `stage` (the shadow-root container),
- *   - `sleep`/`later` are cancellable, so one skip unwinds the whole run,
+ *   - timers and frames are cancellable, so one skip unwinds the whole run,
  *   - `start()` splits the page's bootUp() into simple mode (logo only) and
  *     full mode (logo → HUD → the override phases), and never touches #app in
  *     simple mode, where that markup is not mounted at all.
  */
 function createShow(stage, options) {
   const mode = options.mode === 'full' ? 'full' : 'simple';
+  const playbackRate = Number.isFinite(options.speed) && options.speed > 0 ? options.speed : 1;
   const CANCELLED = options.cancelled;
   let cancelled = false;
   const pending = new Set();
-  let clockTimer = null, fpsTimer = null;
+  const intervals = new Set();
+  const frames = new Set();
+  const scaleMs = (ms, min) => Math.max(min, Math.round(ms / playbackRate));
+  let sleepOvershoot = 0;
+  let lastYieldAt = typeof performance !== 'undefined' ? performance.now() : 0;
+  if (stage && stage.style && typeof stage.style.setProperty === 'function') {
+    stage.style.setProperty('--dsh550c-speed', String(playbackRate));
+  }
 
-  /** Cancellable sleep: rejects with CANCELLED once the show is skipped. */
+  /** Cancellable sleep: rejects with CANCELLED once the show is skipped.
+   *  Compensates OS 15.6ms timer quantization when playbackRate > 1 so 1.5x/2x/3x
+   *  hit their true wall-clock speedup instead of stalling on short timers. */
   function sleep(ms) {
+    if (cancelled) return Promise.reject(CANCELLED);
+    if (playbackRate === 1) {
+      return new Promise((resolve, reject) => {
+        const entry = { reject: reject, timer: 0 };
+        entry.timer = setTimeout(() => {
+          pending.delete(entry);
+          if (cancelled) reject(CANCELLED); else resolve();
+        }, ms);
+        pending.add(entry);
+      });
+    }
+    const want = ms / playbackRate;
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (playbackRate > 1 && want <= sleepOvershoot && now - lastYieldAt < 16) {
+      sleepOvershoot -= want;
+      return Promise.resolve();
+    }
+    const delay = Math.max(0, Math.round(want - sleepOvershoot));
+    sleepOvershoot = Math.max(0, sleepOvershoot - want);
     return new Promise((resolve, reject) => {
-      if (cancelled) { reject(CANCELLED); return; }
+      const started = typeof performance !== 'undefined' ? performance.now() : 0;
       const entry = { reject: reject, timer: 0 };
       entry.timer = setTimeout(() => {
         pending.delete(entry);
-        if (cancelled) reject(CANCELLED); else resolve();
-      }, ms);
+        if (cancelled) { reject(CANCELLED); return; }
+        const finished = typeof performance !== 'undefined' ? performance.now() : started + delay;
+        lastYieldAt = finished;
+        if (playbackRate > 1) {
+          const actual = finished - started;
+          sleepOvershoot = Math.min(48, sleepOvershoot + Math.max(0, actual - delay));
+        }
+        resolve();
+      }, delay);
       pending.add(entry);
     });
   }
 
-  /** Cancellable setTimeout for the fire-and-forget beats (path draw-in …). */
+  /** Cancellable setTimeout for the fire-and-forget beats. */
   function later(fn, ms) {
+    if (cancelled) return;
     const entry = { reject: null, timer: 0 };
     entry.timer = setTimeout(() => {
       pending.delete(entry);
       if (!cancelled) fn();
-    }, ms);
+    }, scaleMs(ms, 0));
     pending.add(entry);
     return entry.timer;
   }
 
-  /** Skip: unwind every awaited step, then stop the intervals the show started. */
+  function repeat(fn, ms) {
+    if (cancelled) return;
+    const id = setInterval(fn, scaleMs(ms, 4));
+    intervals.add(id);
+    return id;
+  }
+
+  function stopRepeat(id) {
+    if (intervals.delete(id)) clearInterval(id);
+  }
+
+  function nextFrame(fn) {
+    if (cancelled) return;
+    const id = requestAnimationFrame(() => {
+      frames.delete(id);
+      if (!cancelled) fn();
+    });
+    frames.add(id);
+  }
+
+  /** Unwind awaits and stop updating the scene before its overlay fades. */
   function cancel() {
     if (cancelled) return;
     cancelled = true;
@@ -53,14 +110,15 @@ function createShow(stage, options) {
       if (entry.reject !== null) entry.reject(CANCELLED);
     }
     pending.clear();
-    try { stopCode(); } catch (error) { /* not started yet */ }
-    try { stopLink(); } catch (error) { /* not started yet */ }
-    if (clockTimer !== null) clearInterval(clockTimer);
-    if (fpsTimer !== null) clearInterval(fpsTimer);
+    for (const id of intervals) clearInterval(id);
+    intervals.clear();
+    for (const id of frames) cancelAnimationFrame(id);
+    frames.clear();
   }
 
   /** Run the show; resolves when it has played out, rejects when skipped. */
   async function start() {
+    if (cancelled) throw CANCELLED;
     if (booting || launched) return;
     booting = true;
     const totalMs = playBoot();
@@ -72,13 +130,13 @@ function createShow(stage, options) {
       return;
     }
     const boot = $("#boot");
+    const app = $("#app");
+    if (app !== null) app.classList.add("visible");
     if (boot !== null) {
       boot.classList.add("fade");
       await sleep(600);
       if (boot.parentNode) boot.parentNode.removeChild(boot);
     }
-    const app = $("#app");
-    if (app !== null) app.classList.add("visible");
     launched = true;
     await run();
   }
@@ -91,37 +149,16 @@ let booting = false, launched = false;
 
 /* ===== 开机动画 ===== */
 function playBoot(){
-  const logo = stage.querySelector('#logo');
-  const bootText = stage.querySelector('#bootText');
-  const paths = Array.from(logo.querySelectorAll('path'));
-
-  paths.forEach(p => {
-    p.style.opacity = '0.08';
-    p.style.clipPath = 'inset(0 0 0 0)';
-    p.style.webkitClipPath = 'inset(0 0 0 0)';
+  const logo = $('#logo');
+  const bootText = $('#bootText');
+  const paths = Array.from(logo.querySelectorAll('path'), el => ({ el, x: el.getBBox().x }));
+  paths.sort((a, b) => a.x - b.x);
+  paths.forEach(({ el }, i) => {
+    el.style.setProperty('--dsh550c-delay', scaleMs(250 + i * 300, 0) + 'ms');
+    el.classList.add('dsh550c-reveal');
   });
-
-  const sorted = paths.map(p => ({el: p, x: p.getBBox().x})).sort((a, b) => a.x - b.x);
-
-  sorted.forEach((item, i) => {
-    const delay = 250 + i * 300;
-    later(() => {
-      const p = item.el;
-      p.style.clipPath = 'inset(0 100% 0 0)';
-      p.style.webkitClipPath = 'inset(0 100% 0 0)';
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          p.style.transition = 'clip-path .6s cubic-bezier(.4,0,.2,1), opacity .35s ease';
-          p.style.opacity = '1';
-          p.style.clipPath = 'inset(0 0 0 0)';
-          p.style.webkitClipPath = 'inset(0 0 0 0)';
-        });
-      });
-    }, delay);
-  });
-
   later(() => bootText.classList.add('show'), 2400);
-  const totalMs = 250 + sorted.length * 300 + 400;
+  const totalMs = 250 + paths.length * 300 + 400;
   later(() => logo.classList.add('finished'), totalMs);
   return totalMs + 600;
 }
@@ -137,12 +174,23 @@ function mainLine(text, cls = ""){
 }
 async function type(text, cls = "", speed = 1){
   const el = mainLine("", cls);
-  for (let i = 0; i < text.length; i += 3){
-    el.textContent += text.slice(i, i + 3);
-    mainBody.scrollTop = mainBody.scrollHeight;
-    await sleep(speed);
+  if (playbackRate === 1){
+    for (let i = 0; i < text.length; i += 3){
+      el.textContent += text.slice(i, i + 3);
+      mainBody.scrollTop = mainBody.scrollHeight;
+      await sleep(speed);
+    }
+    await sleep(4);
+    return;
   }
-  await sleep(4);
+  const step = Math.max(2, Math.round(3 * Math.max(1, playbackRate * 1.15)));
+  const tick = speed <= 4 ? 14 : speed;
+  for (let i = 0; i < text.length; i += step){
+    el.textContent += text.slice(i, i + step);
+    mainBody.scrollTop = mainBody.scrollHeight;
+    await sleep(tick);
+  }
+  await sleep(speed <= 4 ? 14 : 4);
 }
 
 /* ===== 代码流 ===== */
@@ -219,23 +267,23 @@ function pushCodeLine(){
   while (codeBody.childElementCount > 200) codeBody.removeChild(codeBody.firstChild);
   codeBody.scrollTop = codeBody.scrollHeight;
 }
-function startCode(ms = 40){ codeTimer = setInterval(pushCodeLine, ms); }
-function setCodeSpeed(ms){ if (!codeTimer) return; clearInterval(codeTimer); codeTimer = setInterval(pushCodeLine, ms); }
-function stopCode(){ if (codeTimer) clearInterval(codeTimer); codeTimer = null; }
+function startCode(ms = 40){ codeTimer = repeat(pushCodeLine, ms); }
+function setCodeSpeed(ms){ if (!codeTimer) return; stopRepeat(codeTimer); codeTimer = repeat(pushCodeLine, ms); }
+function stopCode(){ if (codeTimer) stopRepeat(codeTimer); codeTimer = null; }
 
 let linkTimer = null;
 function startLink(){
   const rsrp = $("#h-rsrp"), sinr = $("#h-sinr"), bler = $("#h-bler"), krot = $("#h-krot");
-  linkTimer = setInterval(() => {
+  linkTimer = repeat(() => {
     rsrp.textContent = (-85 - Math.round(Math.random()*8)) + " dBm";
     sinr.textContent = (18 + Math.random()*8).toFixed(1) + " dB";
     bler.textContent = (Math.random()*0.8).toFixed(2) + " %";
     krot.textContent = (180 + Math.round(Math.random()*40)) + " ms";
   }, 340);
 }
-function stopLink(){ if (linkTimer) clearInterval(linkTimer); }
-function startClock(){ clockTimer = setInterval(() => { const d = new Date(); $("#h-time").textContent = String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+":"+String(d.getSeconds()).padStart(2,"0"); }, 1000); }
-function startFps(){ fpsTimer = setInterval(() => { $("#b-fps").textContent = (58 + Math.round(Math.random()*4)); }, 700); }
+function stopLink(){ if (linkTimer) stopRepeat(linkTimer); }
+function startClock(){ repeat(() => { const d = new Date(); $("#h-time").textContent = String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+":"+String(d.getSeconds()).padStart(2,"0"); }, 1000); }
+function startFps(){ repeat(() => { $("#b-fps").textContent = (58 + Math.round(Math.random()*4)); }, 700); }
 
 /* ===== 无人机图标 ===== */
 const NODE_COUNT = 47;
@@ -272,8 +320,8 @@ function openWindow(opt){
     const el = document.createElement("div");
     el.className = "win-popup " + (opt.kind || "");
     zCounter++;
-    const pos = computePosition(opt.pos, opt.widthHint || 700);
-    el.style.left = pos.x + "px"; el.style.top = pos.y + "px"; el.style.zIndex = zCounter;
+    el.dataset.pos = opt.pos || "tl";
+    el.style.zIndex = zCounter;
     const title = document.createElement("div");
     title.className = "wp-title";
     title.innerHTML = `<span class="wp-ico">${opt.icon||"▣"}</span><span class="wp-name">${opt.name||"WINDOW"}</span><span class="wp-controls"><span class="wp-btn" data-act="min">─</span><span class="wp-btn" data-act="max">□</span><span class="wp-btn" data-act="close">✕</span></span>`;
@@ -285,45 +333,28 @@ function openWindow(opt){
     el.appendChild(status);
     stage.appendChild(el); activeWindows.push(el);
     const clockEl = status.querySelector(".wp-clock");
-    const clockTimer = setInterval(() => { if (clockEl) clockEl.textContent = nowStr(); }, 1000);
+    const clockTimer = repeat(() => { if (clockEl) clockEl.textContent = nowStr(); }, 1000);
     title.querySelector('[data-act="close"]').addEventListener("click", () => closeSelf());
-    requestAnimationFrame(() => el.classList.add("show"));
+    // Commit the hidden style before switching targets, even on the first frame.
+    void el.offsetWidth;
+    el.classList.add("show");
     if (typeof opt.onMount === "function") opt.onMount(el, body, status);
     let closed = false;
     function closeSelf(){
       if (closed) return; closed = true;
-      clearInterval(clockTimer);
+      stopRepeat(clockTimer);
       el.classList.remove("show"); el.classList.add("closing");
       later(() => {
         el.remove();
         const i = activeWindows.indexOf(el);
         if (i >= 0) activeWindows.splice(i, 1);
         resolve();
-      }, 200);
+      }, 125);
     }
     if (!opt.sticky && opt.duration != null) later(closeSelf, opt.duration);
     el._close = closeSelf;
   });
 }
-function computePosition(pos, width){
-  const W = innerWidth, H = innerHeight;
-  const margin = 20, topbarH = 44, botbarH = 44;
-  let x, y;
-  if (pos && typeof pos === "object"){ x = pos.x; y = pos.y; }
-  else if (pos === "center"){ x = W/2 - width/2; y = H/2 - 140; }
-  else if (pos === "tr"){ x = W - width - margin; y = topbarH; }
-  else if (pos === "tl"){ x = margin; y = topbarH; }
-  else if (pos === "br"){ x = W - width - margin; y = H - botbarH - 320; }
-  else if (pos === "l"){ x = margin + randOffset(20); y = H/2 - 180 + randOffset(50); }
-  else {
-    x = margin + Math.random() * Math.max(0, W - width - margin*2);
-    y = topbarH + Math.random() * Math.max(0, H - topbarH - botbarH - 340);
-  }
-  x = Math.max(margin, Math.min(W - width - margin, x));
-  y = Math.max(topbarH, Math.min(H - botbarH - 180, y));
-  return { x, y };
-}
-function randOffset(m){ return Math.round((Math.random() - .5) * m); }
 function nowStr(){
   const d = new Date();
   return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+":"+String(d.getSeconds()).padStart(2,"0");
@@ -380,7 +411,7 @@ async function phaseLink(){
       const wave = body.querySelector("#linkWave"); if (!wave) return;
       for (let i = 0; i < 48; i++) wave.appendChild(document.createElement("i"));
       const bars = wave.querySelectorAll("i");
-      const t = setInterval(() => { if (!wave.isConnected){ clearInterval(t); return; } bars.forEach(b => b.style.height = (15 + Math.random()*85) + "%"); }, 90);
+      const t = repeat(() => { if (!wave.isConnected){ stopRepeat(t); return; } bars.forEach(b => b.style.height = (15 + Math.random()*85) + "%"); }, 90);
     }
   });
   await type("[550C-INFER] 任务队列同步异常，检测到：", "inf");
@@ -415,9 +446,9 @@ async function phaseTunnel(){
     onMount: (el, body) => {
       const bar = body.querySelector("#injBar"); const txt = body.querySelector("#injTxt");
       let p = 0;
-      const t = setInterval(() => {
-        if (!bar || !bar.isConnected){ clearInterval(t); return; }
-        p += Math.random() * 16; if (p >= 100){ p = 100; clearInterval(t); }
+      const t = repeat(() => {
+        if (!bar || !bar.isConnected){ stopRepeat(t); return; }
+        p += Math.random() * 16; if (p >= 100){ p = 100; stopRepeat(t); }
         bar.style.width = p + "%"; txt.textContent = Math.round(p) + "%";
       }, 130);
     }
@@ -447,70 +478,76 @@ async function phaseIsolate(){
 }
 
 async function phaseRewrite(){
+  activeWindows.forEach(win => win._close?.());
+  const workspace = $("#workspace");
+  const exitMs = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 85;
+  if (exitMs){
+    workspace.style.setProperty("--rewrite-out-ms", `${exitMs}ms`);
+    workspace.classList.add("rewrite-out");
+    await sleep(exitMs);
+    // Match the rendered fade even if the timer gets ahead of the frame clock.
+    workspace.style.setProperty("--rewrite-from", getComputedStyle(workspace).opacity);
+  }
   $("#b-stage").textContent = "REWRITE";
   buildNodes();
-  setCodeSpeed(20);
-  openWindow({
-    name:"OVERRIDE CONTROLLER", icon:"◆", kind:"normal",
-    pos:{x:Math.round(innerWidth*.05), y:Math.round(innerHeight*.14)},
-    sticky:true, status:"REWRITING · 47 NODES",
-    content:`${kvRows([["TARGET","UAV-BS-07"],["NODES","47","warn"],["STRATEGY","FULL ERASE + WRITE"],["ROLLBACK","SLOT_A / SLOT_B"],["AUTH","550C-ROOT","ok"]])}<div class="wp-div"></div><div class="wp-meter"><span class="big" id="ctrCount">00</span><span class="unit">/ 47 NODES</span></div><div class="wp-prog"><div class="f" id="ctrBar"></div></div>`,
-    onMount: (el, body) => {
-      el._updateCounter = (n) => {
-        const c = body.querySelector("#ctrCount"); const b = body.querySelector("#ctrBar");
-        if (c) c.textContent = String(n).padStart(2, "0");
-        if (b) b.style.width = (n/47*100) + "%";
-      };
-    }
-  });
-  await type("[550C] 开始逐节点覆写。", "sys");
-  mainLine("");
-  let anomaly07 = false, anomaly23 = false;
+  setCodeSpeed(25);
+  const faults = new Map([
+    [6, {slot:"SLOT_A", cause:"WATCHDOG SPOOF", log:"检测到恶意喂狗，重置看门狗。"}],
+    [22, {slot:"SLOT_B", cause:"CERT VERIFY FAIL", log:"证书完整性校验失败，重新注入 550C 根证书。"}],
+  ]);
+  const board = document.createElement("div");
+  board.id = "override-board";
+  board.className = "w-body";
+  board.innerHTML = `<p class="ov-kicker">UAV-BS-07 / FLIGHT CONTROL</p><h2>SWARM OVERRIDE</h2>
+    <div class="ov-meter"><strong>00</strong><span>/ ${NODE_COUNT} ONLINE</span></div>
+    <div class="ov-track"><i></i></div>
+    <div class="ov-focus"><span>ACTIVE TRANSACTION</span><b>STANDBY</b></div>
+    <p class="ov-kicker">RECOVERY LOG</p><ol class="ov-events"></ol>`;
+  $("#w-tele").appendChild(board);
+  workspace.classList.remove("rewrite-out");
+  workspace.classList.add("rewriting");
+  const count = board.querySelector("strong");
+  const track = board.querySelector(".ov-track i");
+  const focus = board.querySelector(".ov-focus b");
+  const events = board.querySelector(".ov-events");
+  setProgress(0, `00 / ${NODE_COUNT}`);
+  mainLine("[550C] 开始逐节点覆写。", "sys");
+  await sleep(140 - exitMs);
   for (let i = 0; i < NODE_COUNT; i++){
     const id = String(i + 1).padStart(2, "0");
+    const fault = faults.get(i);
+    focus.textContent = `U${id} · WRITE`;
     setIcon(i, "writing", "WRITE", "#ffc043");
-    setProgress(((i + 0.3) / NODE_COUNT) * 100, `${id} / ${NODE_COUNT}`);
-    const cw = activeWindows.find(w => w.querySelector(".wp-name")?.textContent === "OVERRIDE CONTROLLER");
-    if (cw && cw._updateCounter) cw._updateCounter(i + 1);
-    await sleep(8);
-    if (i === 6 && !anomaly07){
-      anomaly07 = true;
-      setIcon(i, "writing", "RESIST", "#e05030");
-      await type("[WARN] 节点 07 反抗，检测到恶意喂狗。", "warn");
-      openWindow({
-        name:"ANOMALY · UAV-07", icon:"⚠", kind:"danger",
-        pos:{x:innerWidth-720, y:140}, duration:1400, status:"HANDLER ACTIVE",
-        content:`${kvRows([["NODE","UAV-07","bad"],["FAULT","WATCHDOG SPOOFING","bad"],["VECTOR","ILLEGAL FEED","bad"],["ACTION","ROLLBACK · SLOT_A","warn"]])}<div class="wp-div"></div>${miniLog([{t:"[14:22:07] wdg: illegal feed detected",c:"warn"},{t:"[14:22:07] wdg: owner mismatch (expected=550C)",c:"bad"},{t:"[14:22:07] inject: force reset",c:"hl"},{t:"[14:22:08] rollback -> SLOT_A"}])}<div class="wp-note">检测到恶意喂狗。已强制回滚至 SLOT_A 并重新覆写。</div>`
-      });
-      await type("[550C] 重置看门狗，强制回滚至 SLOT_A，重新覆写。", "sys");
-      await sleep(80);
+    await sleep(40);
+    if (fault){
+      const row = document.createElement("li");
+      row.innerHTML = `<b>U${id} · ${fault.slot}</b><span>${fault.cause}</span>`;
+      events.appendChild(row);
+      const status = row.querySelector("span");
+      board.dataset.state = "fault";
+      setIcon(i, "fault", "FAULT", "#ff7050");
+      focus.textContent = `U${id} · ${fault.cause}`;
+      mainLine(`[WARN] 节点 ${id}：${fault.log}`, "warn");
+      await sleep(380);
+      board.dataset.state = "retry";
+      setIcon(i, "writing", "RETRY", "#ffc043");
+      focus.textContent = `U${id} · ROLLBACK ${fault.slot}`;
+      status.textContent = "ROLLBACK IN PROGRESS";
+      await sleep(250);
+      status.textContent = `RECOVERED · ${fault.cause}`;
+      row.classList.add("recovered");
+      delete board.dataset.state;
     }
-    if (i === 22 && !anomaly23){
-      anomaly23 = true;
-      setIcon(i, "writing", "CERT FAIL", "#e05030");
-      await type("[WARN] 节点 23 证书校验失败 (NIA2 完整性校验不通过)。", "warn");
-      openWindow({
-        name:"ANOMALY · UAV-23", icon:"⚠", kind:"danger",
-        pos:{x:30, y:innerHeight-420}, duration:1400, status:"HANDLER ACTIVE",
-        content:`${kvRows([["NODE","UAV-23","bad"],["FAULT","CERT VERIFY FAIL","bad"],["CHECK","NIA2 · CMAC","bad"],["ACTION","ROLLBACK · SLOT_B","warn"]])}<div class="wp-div"></div>${miniLog([{t:"[14:22:12] cert: verify sign fail",c:"bad"},{t:"[14:22:12] cert: expected CMAC = 0x3fa8..",c:"warn"},{t:"[14:22:12] cert: got CMAC = 0x91c2..",c:"bad"},{t:"[14:22:12] rollback -> SLOT_B",c:"hl"}])}<div class="wp-note">证书校验失败。已回滚出厂安全固件至 SLOT_B 并重新注入 550C 根证书。</div>`
-      });
-      await type("[550C] 回滚出厂安全固件至 SLOT_B，重新注入 550C 根证书。", "sys");
-      await sleep(80);
-    }
-    setIcon(i, "done", "ONLINE", "#b8c840");
+    setIcon(i, fault ? "done recovered" : "done", fault ? "RCVR" : "ONLINE", "#b8c840");
+    count.textContent = id;
+    track.style.transform = `scaleX(${(i + 1) / NODE_COUNT})`;
     setProgress(((i + 1) / NODE_COUNT) * 100, `${id} / ${NODE_COUNT}`);
-    if ((i + 1) % 12 === 0) await type(`[550C] 已完成 ${i + 1} / ${NODE_COUNT} 节点覆写。`, "ok", 1);
-    await sleep(10);
+    if ((i + 1) % 12 === 0) mainLine(`[550C] 已完成 ${i + 1} / ${NODE_COUNT} 节点覆写。`, "ok");
   }
-  mainLine("");
-  await type("[550C] 全部节点覆写完成。", "ok");
-  await sleep(50);
-  const cw = activeWindows.find(w => w.querySelector(".wp-name")?.textContent === "OVERRIDE CONTROLLER");
-  if (cw && cw._close) cw._close();
-  openWindow({
-    name:"OVERRIDE SUMMARY", icon:"✓", kind:"normal", pos:"center", duration:1500, status:"COMPLETE",
-    content:`<div class="wp-meter"><span class="big">47</span><span class="unit">/ 47 NODES SUCCESS</span></div><div class="wp-div"></div>${kvRows([["TOTAL","47","ok"],["SUCCESS","47","ok"],["ROLLBACK","2","warn"],["ELAPSED","T-00:01:28"]])}<div class="wp-note">所有节点固件覆写完成，已切换至 550C 安全飞控。</div><div class="wp-btns"><button class="wp-btn-b">VIEW LOG</button><button class="wp-btn-b primary">PROCEED</button></div>`
-  });
+  focus.textContent = "ALL NODES ONLINE";
+  board.classList.add("complete");
+  mainLine("[550C] 全部节点覆写完成。", "ok");
+  await sleep(270);
 }
 
 async function phaseVerify(){
@@ -561,12 +598,11 @@ async function phaseFinish(){
   $("#h-up").classList.remove("warn"); $("#h-up").classList.add("ok");
   $("#b-net").textContent = "550C";
   await type("[550C] 系统标识更新。", "sys", 4);
-  await sleep(80);
-  for (let i = 3; i >= 0; i--){ mainLine(`[T-00:00:0${i}]`, "t"); await sleep(160); }
+  for (let i = 3; i >= 0; i--){ mainLine(`[T-00:00:0${i}]`, "t"); await sleep(110); }
   activeWindows.forEach(w => { if (w._close) w._close(); });
-  await sleep(200);
+  $("#app").classList.add("handoff");
   $("#final").classList.add("show");
-  await sleep(900);
+  await sleep(950);
 }
 
 async function run(){

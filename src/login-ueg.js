@@ -16,6 +16,26 @@
 
 /** 挂 UEG 三幕动画。返回 disposer 记录；已挂过时由调用方负责先收旧。 */
 function mountUegCinema() {
+  // 首帧守卫：load / error / 永不 load / route 404 / teardown 五条路都必须放掉宿主首帧。
+  // 宿主侧自己的 12 秒上限仍然保留；这里只是把「失败」从 12 秒缩到 4 秒。
+  const firstFrameGuard = createUegFirstFrameGuard(releaseFirstFrame)
+  const failTimer = window.setTimeout(() => {
+    firstFrameGuard.timeout()
+  }, UEG_FIRST_FRAME_TIMEOUT_MS)
+  const clearFailTimer = () => window.clearTimeout(failTimer)
+  // 路由不存在（route 404）时 iframe 一样画不出来：先探测，探测失败立刻释放，
+  // 不让用户对着宿主黑帧等到 12 秒。
+  try {
+    probeUegRoute(window.fetch ? window.fetch.bind(window) : null, '/ueg/').then((verdict) => {
+      if (verdict === 'missing') {
+        clearFailTimer()
+        firstFrameGuard.routeMissing()
+      }
+    })
+  } catch (error) {
+    /* 探测本身抛错：不算 404，交给 iframe error + 4 秒超时 */
+  }
+
   const frame = document.createElement('div')
   frame.className = 'dsh550c-ueg-cinema'
   // 让窗口右上角那三个原生按钮也「浮」在这次动画上 —— 和片头用的是同一套：
@@ -31,11 +51,12 @@ function mountUegCinema() {
   frame.style.cssText =
     'position:fixed;inset:0;z-index:2147483000;background:#05060a;opacity:1;transition:opacity 650ms ease'
   const inner = document.createElement('iframe')
-  // 把设置里的 DIY 项与配音一起带进动画页：姓名、男声/女声、或关闭配音。
+  // 把设置里的 DIY 项与配音开关（音色 + 语言）一起带进动画页。
   // 头像不在这里 —— 见下面那条注释。
   const params = new URLSearchParams()
   const operator = readLoginPref(LOGIN_USER_KEY, '')
-  const voiceChoice = readLoginPref(LOGIN_VOICE_KEY, 'off')
+  const voiceChoice = readLoginVoice()
+  const voiceLang = typeof readLoginVoiceLang === 'function' ? readLoginVoiceLang() : 'en'
   if (operator !== '') params.set('name', operator)
   // 头像【绝不放进 query】：base64 太长会把 URL 撑爆 —— 实测直接 431（请求头过大），
   // iframe 就加载失败，表现正是"进得去网页、打不开 DSH"。
@@ -45,11 +66,16 @@ function mountUegCinema() {
     if (value !== '') params.set(key, value)
   }
   if (readLoginPref(LOGIN_AUTOPLAY_KEY, 'on') === 'off') params.set('auto', '0')
-  if (voiceChoice === 'off') params.set('audio', '0')
-  else params.set('voice', voiceChoice)
+  if (voiceChoice === 'off') {
+    params.set('audio', '0')
+  } else {
+    params.set('voice', voiceChoice)
+    if (voiceLang === 'zh') params.set('lang', 'zh')
+  }
   inner.src = '/ueg/' + (params.size === 0 ? '' : '?' + params.toString())
   // 动画页画出来之后再撤退宿主的首帧黑帧 —— 这样从开机到 UEG 第一帧没有空档。
   inner.addEventListener('load', () => {
+    clearFailTimer()
     // 头像主动推一次：桌面端 iframe 读不到 localStorage（主窗口被宿主代理接管了），
     // 只能由父页递进去；iframe 自己也会发 ueg:need-photo 来要，两条路都通。
     try {
@@ -62,18 +88,30 @@ function mountUegCinema() {
     } catch (error) {
       /* 窗口还没就绪，等它来要 */
     }
-    try {
-      if (typeof endFirstFrame === 'function') endFirstFrame()
-    } catch (error) {
-      console.error('[dsh-550c-boot] first-frame retire failed', error)
-    }
+    firstFrameGuard.load()
+  }, { once: true })
+  // iframe 自己报错（404 / 跨域被拦 / 文档损坏）：不能等 4 秒，立刻放掉宿主首帧。
+  inner.addEventListener('error', () => {
+    clearFailTimer()
+    firstFrameGuard.error()
   }, { once: true })
   inner.setAttribute('title', 'UEG 访问终端')
   inner.style.cssText = 'width:100%;height:100%;border:0;display:block'
   frame.appendChild(inner)
   document.body.appendChild(frame)
 
+  let uegAudioClosed = false
+  const closeUegMusic = (overrideMs) => {
+    if (uegAudioClosed) return
+    uegAudioClosed = true
+    if (typeof fadeOutUegMusic === 'function') fadeOutUegMusic(overrideMs)
+  }
+
   const dismiss = () => {
+    clearFailTimer()
+    closeUegMusic(pluginTornDown ? 120 : 380)
+    // teardown：iframe 被摘掉（插件禁用 / 收场）时首帧必须已经放掉。
+    firstFrameGuard.teardown()
     if (captionDispose !== null) {
       try {
         captionDispose()
@@ -90,7 +128,33 @@ function mountUegCinema() {
 
   const onMessage = (event) => {
     if (event.source !== inner.contentWindow) return
+    if (event.data === 'ueg:voice-start') {
+      if (typeof duckUegMusic === 'function') duckUegMusic(true)
+      return
+    }
+    if (event.data === 'ueg:voice-end') {
+      if (typeof duckUegMusic === 'function') duckUegMusic(false)
+      return
+    }
+    if (event.data === 'ueg:gesture') {
+      if (typeof resumePendingUegMusic === 'function') resumePendingUegMusic()
+      return
+    }
+    if (event.data === 'ueg:hidden') {
+      if (typeof pauseUegMusicForHidden === 'function') pauseUegMusicForHidden(true)
+      return
+    }
+    if (event.data === 'ueg:visible') {
+      if (typeof pauseUegMusicForHidden === 'function') pauseUegMusicForHidden(false)
+      return
+    }
+    if (event.data === 'ueg:skip') {
+      closeUegMusic(380)
+      return
+    }
     if (event.data === 'ueg:done') {
+      // 正常播完按 UEG 设置里的淡出时长收尾；若此前已收到 ueg:skip 则保留短淡出。
+      closeUegMusic()
       dismiss()
       return
     }
@@ -131,5 +195,6 @@ function mountUegCinema() {
   const record = { dispose: dismiss, dismiss: dismiss }
   window.addEventListener('message', onMessage)
   liveLogin = record
+  if (typeof startUegMusic === 'function') startUegMusic()
   return record
 }

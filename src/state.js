@@ -40,8 +40,6 @@ function dsh550cDefaults() {
     applied: false,
     /** 本页面是否已经自动播过片头：客户端重渲染时不许重播。 */
     splashPlayed: false,
-    /** 本插件是否已经声明了「550C」页（皮肤不在场时由 boot 顶上）。 */
-    bootPageOwned: false,
   }
 }
 

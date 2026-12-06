@@ -172,6 +172,29 @@ const HARNESS_SCRIPT = `
     }, coverAt);
     return;
   }
+  var bootProbe = params.get('bootProbe');
+  var liveIntervals = new Map();
+  if (bootProbe !== null) {
+    var realSetInterval = window.setInterval.bind(window);
+    var realClearInterval = window.clearInterval.bind(window);
+    window.setInterval = function (fn, ms) {
+      var id = realSetInterval(fn, ms);
+      liveIntervals.set(id, ms);
+      return id;
+    };
+    window.clearInterval = function (id) {
+      liveIntervals.delete(id);
+      realClearInterval(id);
+    };
+    if (bootProbe === 'watchdog') {
+      // Bring only the full-mode watchdog forward, after the HUD has started.
+      var realSetTimeout = window.setTimeout.bind(window);
+      window.setTimeout = function (fn, ms) {
+        if (ms !== 30000) return realSetTimeout(fn, ms);
+        return realSetTimeout(function () { report.watchdogFired = true; fn(); }, 7000);
+      };
+    }
+  }
   function materialise() {
     var queue = (window.__ModuleLoader__ && window.__ModuleLoader__.pendingQueue) || [];
     var registration = queue.filter(function (row) { return row.id === 'dsh-550c-boot'; })[0];
@@ -200,6 +223,7 @@ const HARNESS_SCRIPT = `
     } catch (error) {
       report.materialiseError = String((error && error.message) || error);
     }
+    if (bootProbe !== null) { watchBoot(); return; }
     // The rows only exist once the plugin is given a context — the factory alone
     // only mounts the splash — so run them here and report before the probe.
     if (exports !== null && typeof exports.apply === 'function' && window.__dsh550cRows !== undefined) {
@@ -209,6 +233,7 @@ const HARNESS_SCRIPT = `
           exports: exports,
           React: React,
           skin: params.get('skin') === '1',
+          playback: params.get('settingsPlayback') === '1',
           setFetch: function (impl) { window.fetch = impl; },
           done: function (rows) {
             window.fetch = realFetch;
@@ -223,6 +248,133 @@ const HARNESS_SCRIPT = `
       }
     }
     finish();
+  }
+  function watchBoot() {
+    var host = document.querySelector('.dsh550c-host');
+    if (host === null) { write({ overlayMounted: false }); return; }
+    var paths = Array.from(host.shadowRoot.querySelectorAll('#logo path'));
+    paths.sort(function (a, b) { return a.getBBox().x - b.getBBox().x; });
+    report.logoStaggered = paths.length > 0 && paths.every(function (path, i) {
+      var style = getComputedStyle(path);
+      return style.animationName === 'dsh550c-wipe, dsh550c-brighten' &&
+        parseFloat(style.animationDelay) === (250 + i * 300) / 1000;
+    });
+    if (bootProbe === 'escape') {
+      // Wait for the waveform interval itself, not a machine-dependent phase timestamp.
+      var waitForWave = setInterval(function () {
+        if (!Array.from(liveIntervals.values()).includes(90)) return;
+        clearInterval(waitForWave);
+        report.waveWasRunning = true;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      }, 25);
+    }
+    var rewriteObserver = null;
+    if (bootProbe === 'playedFull') {
+      var trace = { U07: [], U23: [] };
+      var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var workspace = host.shadowRoot.querySelector('#workspace');
+      var seenPopups = new Set();
+      var seenClosings = new Set();
+      report.popupEnters = 0;
+      report.popupExits = 0;
+      report.popupsFit = true;
+      report.popupMotionMatchesPreference = true;
+      report.rewriteFadesBeforeLayout = false;
+      rewriteObserver = new MutationObserver(function (records) {
+        var boot = host.shadowRoot.querySelector('#boot.fade');
+        if (boot) report.hudEntersUnderLogo = host.shadowRoot.querySelector('#app.visible') !== null;
+        for (var record of records) {
+          if (record.type !== 'attributes' || !record.target.classList.contains('win-popup')) continue;
+          var popup = record.target;
+          var entering = popup.classList.contains('show');
+          var closing = popup.classList.contains('closing');
+          if ((entering && !seenPopups.has(popup)) || (closing && !seenClosings.has(popup))) {
+            (entering ? seenPopups : seenClosings).add(popup);
+            var motion = popup.getAnimations();
+            if (motion.some(function (item) { return item.transitionProperty === 'opacity'; })) {
+              report[entering ? 'popupEnters' : 'popupExits'] += 1;
+            }
+            report.popupMotionMatchesPreference &&= motion.some(function (item) {
+              return item.transitionProperty === 'transform';
+            }) !== reduced;
+            var rect = popup.getBoundingClientRect();
+            report.popupsFit &&= rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+            // The headless virtual timer can reach dismissal before the compositor
+            // has painted a frame. Advance the observed entry so exit is testable.
+            if (entering) motion.forEach(function (item) { item.finish(); });
+          }
+        }
+        var board = host.shadowRoot.querySelector('#override-board');
+        if (workspace.classList.contains('rewrite-out')) {
+          report.rewriteFadesBeforeLayout = !board && workspace.getAnimations().some(function (animation) {
+            return animation.animationName === 'rewrite-undock';
+          });
+        }
+        if (!board) return;
+        if (report.popupAtRewrite === undefined) {
+          report.popupAtRewrite = host.shadowRoot.querySelector('.win-popup.show') !== null;
+          var entry = workspace.getAnimations().find(function (animation) {
+            return animation.animationName === 'rewrite-dock';
+          });
+          report.rewriteEntryMoves = entry !== undefined;
+          var from = workspace.style.getPropertyValue('--rewrite-from');
+          report.rewriteEntryKeepsBrightness = entry === undefined ? from === '' :
+            +from >= .45 && +from <= 1 && +entry.effect.getKeyframes()[0].opacity === +from;
+        }
+        var count = board.querySelector('strong').textContent;
+        var grid = host.shadowRoot.querySelector('#nodeGrid');
+        if (count === '47' && report.matrixFits === undefined) {
+          var body = grid.parentElement;
+          report.matrixFits = body.scrollHeight <= body.clientHeight && body.scrollWidth <= body.clientWidth;
+          report.recoveryFits = board.scrollHeight <= board.clientHeight && board.scrollWidth <= board.clientWidth;
+          if (!report.matrixFits || !report.recoveryFits) {
+            report.overrideLayout = {
+              viewport: [innerWidth, innerHeight],
+              matrix: [body.clientWidth, body.clientHeight, body.scrollWidth, body.scrollHeight],
+              recovery: [board.clientWidth, board.clientHeight, board.scrollWidth, board.scrollHeight],
+            };
+          }
+        }
+        for (var index of [6, 22]) {
+          var state = grid.children[index]?.querySelector('.st')?.textContent;
+          if (!['FAULT', 'RETRY', 'RCVR'].includes(state)) continue;
+          var log = index === 6 ? trace.U07 : trace.U23;
+          var sample = state + '@' + count;
+          if (log.at(-1) !== sample && (state !== 'RCVR' || !log.some(function (item) {
+            return item.startsWith('RCVR@');
+          }))) log.push(sample);
+        }
+      });
+      rewriteObserver.observe(host.shadowRoot, { childList: true, characterData: true, attributes: true, attributeFilter: ['class'], subtree: true });
+      report.rewriteTrace = trace;
+    }
+    var observer = new MutationObserver(function () {
+      if (!host.classList.contains('dsh550c-out')) return;
+      observer.disconnect();
+      report.intervalsAtFade = liveIntervals.size;
+      report.hudVisibleAtFade = host.shadowRoot.querySelector('#app.visible') !== null;
+      if (bootProbe === 'played') {
+        var style = getComputedStyle(paths[0]);
+        report.logoGlowingAtFade = /^glow[WR]$/.test(style.animationName) && style.opacity === '1';
+        report.glowPausedAtFade = style.animationPlayState === 'paused';
+      }
+      if (bootProbe === 'playedFull') {
+        rewriteObserver.disconnect();
+        report.rewriteTrace.U07 = report.rewriteTrace.U07.join(',');
+        report.rewriteTrace.U23 = report.rewriteTrace.U23.join(',');
+        report.finaleVisibleAtFade = host.shadowRoot.querySelector('#final.show') !== null;
+        var finalBounds = host.shadowRoot.querySelector('#final').getBoundingClientRect();
+        report.finaleFits = finalBounds.left >= 0 && finalBounds.right <= innerWidth &&
+          finalBounds.top >= 0 && finalBounds.bottom <= innerHeight;
+        report.finaleHandoff = host.shadowRoot.querySelector('#app.handoff') !== null;
+        report.nodesOnline = host.shadowRoot.querySelector('#override-board strong')?.textContent;
+        report.matrixComplete = host.shadowRoot.querySelectorAll('#nodeGrid .done').length;
+        report.recoveryLog = Array.from(host.shadowRoot.querySelectorAll('.ov-events .recovered b'))
+          .map(function (row) { return row.textContent; }).join(',');
+      }
+      setTimeout(function () { write({ overlayRemoved: !host.isConnected }); }, 750);
+    });
+    observer.observe(host, { attributes: true, attributeFilter: ['class'] });
   }
   function finish() {
     var host = document.querySelector('.dsh550c-host');

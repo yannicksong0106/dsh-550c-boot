@@ -14,7 +14,8 @@
  * failure; scripts/test-host.mjs is the part that always has to pass.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -45,17 +46,48 @@ process.on('SIGINT', () => {
   process.exit(130)
 })
 
-const BROWSER = [
+const COMMON = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars']
+
+/**
+ * Verify a headless binary actually emits DOM instead of delegating to a live
+ * desktop window and exiting with 0 bytes (observed on Windows Edge 158+).
+ */
+function canDumpDom(binary) {
+  const probeDir = mkdtempSync(resolve(tmpdir(), 'dsh550c-browser-probe-'))
+  try {
+    const result = spawnSync(
+      binary,
+      [...COMMON, `--user-data-dir=${probeDir}`, '--dump-dom', 'data:text/html,<div id=ok>1</div>'],
+      { encoding: 'utf8', windowsHide: true, timeout: 12000 },
+    )
+    return typeof result.stdout === 'string' && result.stdout.includes('id="ok"')
+  } catch {
+    return false
+  } finally {
+    try {
+      rmSync(probeDir, { recursive: true, force: true })
+    } catch {
+      /* a detached browser may briefly hold the temp dir */
+    }
+  }
+}
+
+const CANDIDATE_BROWSERS = [
   process.env.DSH_550C_BROWSER,
   `${process.env['ProgramFiles(x86)']}\\Microsoft\\Edge\\Application\\msedge.exe`,
   `${process.env.ProgramFiles}\\Microsoft\\Edge\\Application\\msedge.exe`,
   `${process.env.ProgramFiles}\\Google\\Chrome\\Application\\chrome.exe`,
+  `${process.env['ProgramFiles(x86)']}\\Google\\Chrome\\Application\\chrome.exe`,
   '/usr/bin/google-chrome',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-].find((candidate) => candidate !== undefined && existsSync(candidate))
+].filter((candidate, index, list) => candidate !== undefined && list.indexOf(candidate) === index && existsSync(candidate))
+
+const BROWSER = process.env.DSH_550C_BROWSER && existsSync(process.env.DSH_550C_BROWSER)
+  ? process.env.DSH_550C_BROWSER
+  : CANDIDATE_BROWSERS.find(canDumpDom) ?? CANDIDATE_BROWSERS[0]
 if (BROWSER === undefined) {
   process.stdout.write('harness: no Edge/Chrome/Chromium found; skipping the browser suite.\n')
   process.stdout.write('harness: set DSH_550C_BROWSER to a browser binary to run it.\n')
@@ -66,16 +98,14 @@ const profile = resolve(here, '../../.verify/harness-profile')
 const shots = resolve(here, '../../.verify/shots')
 mkdirSync(shots, { recursive: true })
 
-const COMMON = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars']
-
 function edge(url, extra) {
   const args = [...COMMON, `--user-data-dir=${profile}`, ...extra, url]
   const result = spawnSync(BROWSER, args, { encoding: 'utf8', windowsHide: true })
   return result.stdout ?? ''
 }
 
-function probe(mode, file, query, budget) {
-  const html = edge(seedUrl(mode, file, query), [`--virtual-time-budget=${String(budget)}`, '--dump-dom'])
+function probe(mode, file, query, budget, { retiredPreference = false, flags = [] } = {}) {
+  const html = edge(seedUrl(mode, file, query, retiredPreference), [`--virtual-time-budget=${String(budget)}`, '--dump-dom', ...flags])
   const match = /<div id="probe">(.*?)<\/div>/s.exec(html)
   if (match === null) throw new Error(`run-harness: no probe for ${file}?${query} (mode ${mode})`)
   return JSON.parse(match[1])
@@ -108,9 +138,11 @@ function shoot(mode, file, query, budget, name, caption) {
  * a separate seeding run is not reliable, because the write can be lost when a
  * headless process exits.
  */
-function seedUrl(mode, file, query) {
+function seedUrl(mode, file, query, retiredPreference) {
   const next = `${HARNESS}/${file}?${query}`
-  return `http://127.0.0.1:${String(port)}${SEED}?mode=${mode}&next=${encodeURIComponent(next)}`
+  const params = new URLSearchParams({ mode, next })
+  if (retiredPreference) params.set('retiredPreference', '1')
+  return `http://127.0.0.1:${String(port)}${SEED}?${params}`
 }
 
 const cases = []
@@ -123,6 +155,13 @@ cases.push(['simple · rows withheld', probe('simple', 'index-norows.html', 'del
 
 // 3. full mode: #hud-top exists, so the caption strip has something to reserve
 cases.push(['full · plugin rows', probe('full', 'index.html', 'delay=0', 1500)])
+
+cases.push(['boot · simple playback', probe('simple', 'index.html', 'bootProbe=played', 5500, { retiredPreference: true })])
+cases.push(['boot · full playback', probe('full', 'index.html', 'bootProbe=playedFull', 29000)])
+cases.push(['boot · compact full playback', probe('full', 'index.html', 'bootProbe=playedFull', 29000, { flags: ['--window-size=570,340', '--force-prefers-reduced-motion'] })])
+cases.push(['boot · Esc during waveform', probe('full', 'index.html', 'bootProbe=escape', 12000)])
+cases.push(['boot · watchdog during HUD', probe('full', 'index.html', 'bootProbe=watchdog', 9000)])
+cases.push(['boot · settings preview with retired preference', probe('off', 'index.html', 'settingsPlayback=1', 3500, { retiredPreference: true })])
 
 // 4. the mode pref still wins: the cover must not appear for 关闭
 cases.push(['off · plugin rows', probe('off', 'index.html', 'delay=0', 1500)])
@@ -191,6 +230,33 @@ const EXPECT = {
   },
   'simple · rows withheld': { coverApplied: false, registration: false, overlayMounted: false },
   'full · plugin rows': { coverApplied: true, overlayMounted: true, hudPresent: true, hudPadRight: '0px' },
+  'boot · simple playback': {
+    logoStaggered: true, logoGlowingAtFade: true, glowPausedAtFade: true, intervalsAtFade: 0, overlayRemoved: true,
+  },
+  'boot · Esc during waveform': {
+    waveWasRunning: true, hudVisibleAtFade: true, intervalsAtFade: 0, overlayRemoved: true,
+  },
+  'boot · full playback': {
+    finaleVisibleAtFade: true, intervalsAtFade: 0, overlayRemoved: true,
+    finaleFits: true, finaleHandoff: true, matrixFits: true, recoveryFits: true,
+    nodesOnline: '47', matrixComplete: 47, recoveryLog: 'U07 · SLOT_A,U23 · SLOT_B',
+    popupAtRewrite: false,
+    hudEntersUnderLogo: true, popupEnters: 5, popupExits: 5, popupsFit: true,
+    popupMotionMatchesPreference: true, rewriteFadesBeforeLayout: true, rewriteEntryMoves: true, rewriteEntryKeepsBrightness: true,
+    'rewriteTrace.U07': 'FAULT@06,RETRY@06,RCVR@07',
+    'rewriteTrace.U23': 'FAULT@22,RETRY@22,RCVR@23',
+  },
+  'boot · compact full playback': {
+    finaleFits: true, finaleHandoff: true, matrixFits: true, recoveryFits: true,
+    nodesOnline: '47', matrixComplete: 47, overlayRemoved: true,
+    hudEntersUnderLogo: true, popupEnters: 5, popupExits: 5, popupsFit: true,
+    popupMotionMatchesPreference: true, rewriteFadesBeforeLayout: false, rewriteEntryMoves: false, rewriteEntryKeepsBrightness: true,
+  },
+  'boot · watchdog during HUD': { watchdogFired: true, hudVisibleAtFade: true, intervalsAtFade: 0, overlayRemoved: true },
+  'boot · settings preview with retired preference': {
+    'rows.mode.buttons': '关闭,简易,完整,预览',
+    'rows.simplePressed': true, 'rows.classicLogoMounted': true, 'rows.previewRemoved': true,
+  },
   'off · plugin rows': { coverApplied: false, overlayMounted: false },
   'darwin · window drag guard': {
     // With the guard sheet the overlay leaves the app-region computation entirely
@@ -264,17 +330,22 @@ const EXPECT = {
   'settings rows · rendered text': {
     // 末尾的 550c 是设置页本身：页面归 boot 声明（皮肤只往子插槽加行），
     // 而且声明是同步的 —— 这条断言顺带看着「页面确实注册上了」。
-    'rows.ids': 'boot-550c,boot-550c-scheme,boot-550c-music,boot-550c-update,boot-550c-skin-promo,boot-550c-skin-promo-look,boot-550c-login,550c',
+    'rows.ids': 'boot-550c-sec-main,boot-550c,boot-550c-speed,boot-550c-scheme,boot-550c-sec-music,boot-550c-music,boot-550c-sec-sys,boot-550c-update,boot-550c-skin-promo,boot-550c-login,boot-550c-sec-ueg-music,boot-550c-ueg-music,boot-550c-skin-promo-look,550c',
+    'rows.orbitIsolated': true,
     'rows.mode.title': '550C 开机动画',
     'rows.mode.desc': '启动时播放 550C 片头；完整模式可用点击或 Esc 跳过。',
     'rows.mode.buttons': '关闭,简易,完整,预览',
+    'rows.speed.title': '播放倍速',
+    'rows.speed.buttons': '0.75×,1×,1.5×,2×,3×',
     'rows.scheme.desc': '琥珀是原作的配色，也是默认值。',
     'rows.music.title': '开机音乐',
     'rows.music.desc': '片头播放时播放该音频，片头结束前渐弱淡出。音乐要比片头长 2 秒以上，否则会先播完。',
     'rows.music.buttons': '关闭,开启,导入音频',
     'rows.login.title': '登录授权界面',
-    'rows.login.desc': '片头之后先走一段访问授权：过曝洗白 → 底板擦出 → 五步授权 → 色散揭幕；点击或 Enter 推进，Esc 跳过。',
-    'rows.login.buttons': '关闭,UEG,自动,手动,关闭,女声 · 开发中,男声,生成,清除,预览',
+    'rows.login.desc': '过曝洗白 → 底板擦出 → 五步授权 → 色散揭幕；点击或 Enter 推进，Esc 跳过。',
+    'rows.login.buttons': '关闭,UEG,预览,自动,手动,独立,连播,关闭,女声,男声,英文,中文,生成,清除',
+    'rows.uegMusic.title': 'UEG 背景音乐',
+    'rows.uegMusic.buttons': '关闭,开启,自动压低,保持原音量,导入音频',
     'rows.versionIdle.desc': /^当前 v\d+\.\d+\.\d+，从 npm 查询最新版本。$/,
     'rows.versionIdle.buttons': '检查更新',
     'rows.versionCurrent.note': /^已是最新 v\d+\.\d+\.\d+。打开 npm 页面$/,

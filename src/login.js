@@ -33,18 +33,29 @@ const LOGIN_KEY = 'dsh-550c-boot:login'
 /* 界面档位白名单：读/写都会拿它归一化 —— 少了它，读写都会抛错并被 catch 吞掉，
    表现就是「点 UEG 高亮不动」。550C 那一档已删，只剩关闭 / UEG。 */
 const LOGIN_VALUES = ['off', 'ueg']
-/* 配音：关闭 / 女声 / 男声 —— 映射到 UEG 动画页的 ?voice= 与 ?audio=0 */
+/* 配音：关闭 / 女声 / 男声 + 语言：英文 / 中文 —— 映射到 UEG 动画页的 ?voice=、?lang= 与 ?audio=0。 */
 const LOGIN_VOICES = [
   { id: 'off', label: '关闭' },
-  { id: 'female', label: '女声 · 开发中' },
+  { id: 'female', label: '女声' },
   { id: 'male', label: '男声' },
 ]
 const LOGIN_VOICE_KEY = 'dsh-550c-boot:login-voice'
+const LOGIN_VOICE_LANGS = [
+  { id: 'en', label: '英文' },
+  { id: 'zh', label: '中文' },
+]
+const LOGIN_VOICE_LANG_KEY = 'dsh-550c-boot:login-voice-lang'
 /* 自动播放：由用户决定要不要自动进入第二幕（默认开） */
 const LOGIN_AUTOPLAY_KEY = 'dsh-550c-boot:login-autoplay'
 const LOGIN_AUTOPLAYS = [
   { id: 'on', label: '自动' },
   { id: 'off', label: '手动' },
+]
+/* 片头连播：默认关闭（UEG 独立开场）；开启后先播 550C 片头再无缝接 UEG 授权。 */
+const LOGIN_CHAIN_KEY = 'dsh-550c-boot:login-chain'
+const LOGIN_CHAINS = [
+  { id: 'off', label: '独立' },
+  { id: 'on', label: '连播' },
 ]
 const LOGIN_PHOTO_KEY = 'dsh-550c-boot:login-photo'
 // 身份卡二维码：存的是【位矩阵载荷】（模块数:base64 的位），不是图片。
@@ -106,6 +117,25 @@ function writeLoginScreen(screen) {
   } catch {
     /* private mode */
   }
+}
+
+function readLoginVoice() {
+  const stored = readLoginPref(LOGIN_VOICE_KEY, 'off')
+  if (stored === 'off' || stored === 'female' || stored === 'male') return stored
+  // 过渡版本留下的 system 档位平滑迁回女声。
+  return 'female'
+}
+
+function readLoginVoiceLang() {
+  return readLoginPref(LOGIN_VOICE_LANG_KEY, 'en') === 'zh' ? 'zh' : 'en'
+}
+
+function readLoginChain() {
+  return readLoginPref(LOGIN_CHAIN_KEY, 'off') === 'on' ? 'on' : 'off'
+}
+
+function writeLoginChain(value) {
+  writeLoginPref(LOGIN_CHAIN_KEY, value === 'on' ? 'on' : 'off')
 }
 
 function readLoginPref(key, fallback) {
@@ -297,7 +327,7 @@ function makeQrPayload(text) {
  *   LoginRow        外壳：三组档位与头像的状态、拼装
  *   ScreenModeRow   关闭 / UEG
  *   AutoplayRow     自动 / 手动
- *   VoiceRow        关闭 / 女声（开发中）/ 男声
+ *   VoiceRow        关闭 / 女声 / 男声
  *   QrRow           二维码：生成 / 清除 / 选图识别（状态自带，外壳不需要知道）
  *   CardFields      姓名 + 七个卡片字段 + 头像 + 预览按钮
  *
@@ -306,51 +336,126 @@ function makeQrPayload(text) {
 function LoginRow() {
   const [screen, setScreen] = React.useState(readLoginScreen)
   const [user, setUser] = React.useState(() => readLoginPref(LOGIN_USER_KEY, ''))
-  const [voice, setVoice] = React.useState(() => readLoginPref(LOGIN_VOICE_KEY, 'off'))
+  const [voice, setVoice] = React.useState(readLoginVoice)
+  const [voiceLang, setVoiceLang] = React.useState(readLoginVoiceLang)
   const [photo, setPhoto] = React.useState(() => readLoginPref(LOGIN_PHOTO_KEY, ''))
   const [autoplay, setAutoplay] = React.useState(() => readLoginPref(LOGIN_AUTOPLAY_KEY, 'on'))
+  const [chain, setChain] = React.useState(readLoginChain)
+  const [hint, setHint] = React.useState('')
+
+  React.useEffect(() => {
+    const sync = () => {
+      setScreen(readLoginScreen())
+      setChain(readLoginChain())
+    }
+    window.addEventListener('dsh550c:boot-mode-changed', sync)
+    return () => window.removeEventListener('dsh550c:boot-mode-changed', sync)
+  }, [])
 
   const choose = (next) => {
+    const notes = []
+    if (next !== 'off' && readLoginChain() !== 'on') {
+      if (typeof readMode === 'function' && readMode() !== 'off') {
+        writeMode('off')
+        notes.push('550C 片头')
+      }
+    }
     writeLoginScreen(next)
     setScreen(readLoginScreen())
+    setHint(notes.length > 0 ? '已自动关闭 ' + notes.join('、') + '，避免开机重复播放。' : '')
+    if (typeof notifyBootSummary === 'function') notifyBootSummary()
   }
   const chooseAutoplay = (next) => {
     writeLoginPref(LOGIN_AUTOPLAY_KEY, next)
     setAutoplay(next)
   }
+  const chooseChain = (next) => {
+    writeLoginChain(next)
+    setChain(readLoginChain())
+    if (next === 'on' && screen === 'ueg' && typeof readMode === 'function' && readMode() === 'off') {
+      writeMode('simple')
+      setHint('已开启连播并自动恢复 550C 简易片头，启动时将先播片头再接 UEG 授权。')
+    } else if (next === 'off' && screen === 'ueg' && typeof readMode === 'function' && readMode() !== 'off') {
+      writeMode('off')
+      setHint('已切回独立模式并关闭 550C 片头，避免重复播放。')
+    } else {
+      setHint('')
+    }
+    if (typeof notifyBootSummary === 'function') notifyBootSummary()
+  }
   const chooseVoice = (next) => {
     writeLoginPref(LOGIN_VOICE_KEY, next)
     setVoice(next)
   }
+  const chooseVoiceLang = (next) => {
+    writeLoginPref(LOGIN_VOICE_LANG_KEY, next)
+    setVoiceLang(next)
+  }
+  const preview = () => mountLoginGate(screen === 'off' ? 'ueg' : screen)
 
   return React.createElement(
     'div',
-    { className: 'dsh550c-row' },
+    { className: 'dsh550c-stack' },
+    React.createElement(SectionHead, { title: 'UEG 访问授权' }),
     React.createElement(
       'div',
-      { className: 'dsh550c-row-text' },
-      React.createElement('div', { className: 'dsh550c-row-title' }, '登录授权界面'),
+      { className: 'dsh550c-row' },
       React.createElement(
         'div',
-        { className: 'dsh550c-row-desc' },
-        '片头之后先走一段访问授权：过曝洗白 → 底板擦出 → 五步授权 → 色散揭幕；点击或 Enter 推进，Esc 跳过。',
+        { className: 'dsh550c-row-text' },
+        React.createElement('div', { className: 'dsh550c-row-title' }, '登录授权界面'),
+        React.createElement('div', { className: 'dsh550c-row-desc' }, '过曝洗白 → 底板擦出 → 五步授权 → 色散揭幕；点击或 Enter 推进，Esc 跳过。'),
+        hint !== '' ? React.createElement('div', { className: 'dsh550c-note up' }, hint) : null,
+      ),
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-ctrl dsh550c-boot-controls' },
+        React.createElement(ScreenModeRow, { screen: screen, onChoose: choose }),
+        React.createElement('button', { type: 'button', className: 'dsh550c-preview primary', onClick: preview }, '预览'),
       ),
     ),
     React.createElement(
       'div',
-      { className: 'dsh550c-row-ctrl', style: { display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'flex-start', width: '100%', rowGap: '12px', maxWidth: '780px' } },
-      React.createElement(ScreenModeRow, { screen: screen, onChoose: choose }),
-      React.createElement(AutoplayRow, { autoplay: autoplay, onChoose: chooseAutoplay }),
-      React.createElement(VoiceRow, { voice: voice, onChoose: chooseVoice }),
-      React.createElement(QrRow),
-      React.createElement(CardFields, {
-        user: user,
-        onUser: setUser,
-        photo: photo,
-        onPhoto: setPhoto,
-        onPreview: () => mountLoginGate(screen === 'off' ? 'ueg' : screen),
-      }),
+      { className: 'dsh550c-row' },
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-text' },
+        React.createElement('div', { className: 'dsh550c-row-title' }, '播放节奏'),
+        React.createElement('div', { className: 'dsh550c-row-desc' }, '选择自动推进或每幕手动点击确认。'),
+      ),
+      React.createElement('div', { className: 'dsh550c-row-ctrl' }, React.createElement(AutoplayRow, { autoplay: autoplay, onChoose: chooseAutoplay })),
     ),
+    React.createElement(
+      'div',
+      { className: 'dsh550c-row' },
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-text' },
+        React.createElement('div', { className: 'dsh550c-row-title' }, '与 550C 片头衔接'),
+        React.createElement('div', { className: 'dsh550c-row-desc' }, '默认仅播 UEG；选「连播」可先播 550C 片头，收尾后自动衔接 UEG 授权。'),
+      ),
+      React.createElement('div', { className: 'dsh550c-row-ctrl' }, React.createElement(ChainRow, { chain: chain, onChoose: chooseChain })),
+    ),
+    React.createElement(
+      'div',
+      { className: 'dsh550c-row' },
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-text' },
+        React.createElement('div', { className: 'dsh550c-row-title' }, '授权播报配音'),
+        React.createElement('div', { className: 'dsh550c-row-desc' }, '内置 MiMo 合成中/英双语与女/男双音色配音；离线异常时自动回落系统语音。'),
+      ),
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-ctrl dsh550c-boot-controls' },
+        React.createElement(VoiceRow, { voice: voice, onChoose: chooseVoice }),
+        React.createElement(VoiceLangRow, { lang: voiceLang, onChoose: chooseVoiceLang }),
+      ),
+    ),
+    React.createElement(SectionHead, { title: '身份卡二维码' }),
+    React.createElement(QrRow),
+    React.createElement(SectionHead, { title: '身份卡信息 DIY' }),
+    React.createElement(CardFields, { user: user, onUser: setUser, photo: photo, onPhoto: setPhoto, onPreview: preview }),
   )
 }
 
@@ -399,7 +504,27 @@ function AutoplayRow(props) {
   )
 }
 
-/** 配音：关闭 / 女声（开发中）/ 男声。 */
+/** 片头衔接：独立（默认，只播 UEG）/ 连播（先播 550C 片头再无缝进 UEG）。 */
+function ChainRow(props) {
+  return React.createElement(
+    'div',
+    { className: 'dsh550c-seg' },
+    LOGIN_CHAINS.map((option) =>
+      React.createElement(
+        'button',
+        {
+          key: option.id,
+          type: 'button',
+          className: props.chain === option.id ? 'on' : '',
+          onClick: () => props.onChoose(option.id),
+        },
+        option.label,
+      ),
+    ),
+  )
+}
+
+/** 配音：关闭 / 女声 / 男声。 */
 function VoiceRow(props) {
   return React.createElement(
     'div',
@@ -411,13 +536,27 @@ function VoiceRow(props) {
           key: option.id,
           type: 'button',
           className: props.voice === option.id ? 'on' : '',
-          onClick: () => {
-            if (option.id === 'female') {
-              window.alert('女声还在开发中，敬请期待')
-              return
-            }
-            props.onChoose(option.id)
-          },
+          onClick: () => props.onChoose(option.id),
+        },
+        option.label,
+      ),
+    ),
+  )
+}
+
+/** 配音语言：英文 / 中文。 */
+function VoiceLangRow(props) {
+  return React.createElement(
+    'div',
+    { className: 'dsh550c-seg' },
+    LOGIN_VOICE_LANGS.map((option) =>
+      React.createElement(
+        'button',
+        {
+          key: option.id,
+          type: 'button',
+          className: props.lang === option.id ? 'on' : '',
+          onClick: () => props.onChoose(option.id),
         },
         option.label,
       ),
@@ -483,19 +622,19 @@ function QrRow() {
 
   return React.createElement(
     'div',
-    { className: 'dsh550c-row', style: { flexBasis: '100%', borderTop: '1px solid rgba(127,127,127,.14)', marginTop: '6px', paddingTop: '12px' } },
+    { className: 'dsh550c-row' },
     React.createElement(
       'div',
       { className: 'dsh550c-row-text' },
-      React.createElement('b', { style: { display: 'block', fontSize: '13px', fontWeight: 600 } }, '身份卡二维码'),
-      React.createElement('span', { style: { display: 'block', marginTop: '2px', fontSize: '11.5px', lineHeight: '1.5', opacity: 0.62 } }, status),
+      React.createElement('div', { className: 'dsh550c-row-title' }, '二维码内容'),
+      React.createElement('div', { className: 'dsh550c-row-desc' }, status),
     ),
     React.createElement(
       'div',
       { className: 'dsh550c-row-ctrl', style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', flex: '1 1 320px', minWidth: 0 } },
       React.createElement('input', {
         className: 'dsh550c-input',
-        style: { flex: '1 1 220px', minWidth: 0 },
+        style: { flex: '1 1 200px', minWidth: 0 },
         type: 'text',
         value: text,
         placeholder: '链接 / 文本，留空＝默认装饰码',
@@ -519,27 +658,27 @@ function QrRow() {
 }
 
 /**
- * 身份卡字段：姓名 + LOGIN_CARD_KEYS 里的七项 + 头像 + 预览。
- *
- * 七个 input 原来各手写一遍（占位文字、存储键、写回逻辑各抄一次），
- * 而 LOGIN_CARD_KEYS 早就把键与标签列好了却没人用 —— 现在由它驱动渲染，
- * 加字段只改常量，不再改这一段 JSX。
+ * 身份卡字段：姓名 + LOGIN_CARD_KEYS 里的七项 + 头像，每格带独立标题标签。
  */
 function CardFields(props) {
   const children = []
 
   children.push(
-    React.createElement('input', {
-      key: 'name',
-      className: 'dsh550c-input',
-      type: 'text',
-      placeholder: '操作员姓名',
-      value: props.user,
-      onChange: (event) => {
-        props.onUser(event.target.value)
-        writeLoginPref(LOGIN_USER_KEY, event.target.value)
-      },
-    }),
+    React.createElement(
+      'label',
+      { key: 'name', className: 'dsh550c-field' },
+      React.createElement('span', { className: 'dsh550c-field-label' }, '操作员姓名'),
+      React.createElement('input', {
+        className: 'dsh550c-input',
+        type: 'text',
+        placeholder: '操作员姓名',
+        value: props.user,
+        onChange: (event) => {
+          props.onUser(event.target.value)
+          writeLoginPref(LOGIN_USER_KEY, event.target.value)
+        },
+      }),
+    ),
   )
 
   const photoPicked = (event) => {
@@ -575,42 +714,47 @@ function CardFields(props) {
   for (const field of LOGIN_CARD_KEYS) {
     const name = field[0]
     children.push(
-      React.createElement('input', {
-        key: name,
-        className: 'dsh550c-input',
-        type: 'text',
-        placeholder: field[1],
-        defaultValue: readLoginPref(LOGIN_CARD_KEY(name), ''),
-        onChange: (event) => writeLoginPref(LOGIN_CARD_KEY(name), event.target.value),
-      }),
+      React.createElement(
+        'label',
+        { key: name, className: 'dsh550c-field' },
+        React.createElement('span', { className: 'dsh550c-field-label' }, field[1]),
+        React.createElement('input', {
+          className: 'dsh550c-input',
+          type: 'text',
+          placeholder: field[2] !== '' ? field[2] : field[1],
+          defaultValue: readLoginPref(LOGIN_CARD_KEY(name), ''),
+          onChange: (event) => writeLoginPref(LOGIN_CARD_KEY(name), event.target.value),
+        }),
+      ),
     )
-    // 头像保持在原来的位置（职务之后），不挪到字段末尾。
+    // 头像保持在原来的位置（职务之后），并排带预览缩略图。
     if (name === CARD_PHOTO_AFTER) {
       children.push(
-        React.createElement('input', {
-          key: 'photo-file',
-          className: 'dsh550c-input',
-          type: 'file',
-          accept: 'image/*',
-          onChange: photoPicked,
-        }),
+        React.createElement(
+          'label',
+          { key: 'photo-file', className: 'dsh550c-field' },
+          React.createElement('span', { className: 'dsh550c-field-label' }, '证件头像'),
+          React.createElement(
+            'div',
+            { className: 'dsh550c-field-photo' },
+            React.createElement('input', {
+              className: 'dsh550c-input',
+              type: 'file',
+              accept: 'image/*',
+              onChange: photoPicked,
+            }),
+            props.photo !== ''
+              ? React.createElement('img', {
+                  key: 'photo-preview',
+                  src: props.photo,
+                  alt: '头像预览',
+                })
+              : null,
+          ),
+        ),
       )
-      if (props.photo !== '') {
-        children.push(
-          React.createElement('img', {
-            key: 'photo-preview',
-            src: props.photo,
-            alt: '头像预览',
-            style: { width: '32px', height: '32px', objectFit: 'cover', borderRadius: '3px', border: '1px solid rgba(255,255,255,.3)' },
-          }),
-        )
-      }
     }
   }
-
-  children.push(
-    React.createElement('button', { key: 'preview', type: 'button', className: 'dsh550c-preview', onClick: props.onPreview }, '预览'),
-  )
 
   return React.createElement('div', { className: 'dsh550c-card-fields' }, children)
 }

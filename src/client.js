@@ -5,7 +5,7 @@
  *
  *   the splash            mounted IMPERATIVELY from apply(), not through a slot
  *                         — see mountOverlay() for why that matters
- *   settings.general.item  the 关闭 / 简易 / 完整 row, next to Appearance
+ *   550C 设置页           平等幂等注册（src/page-contract.js），行只落在三个子 slot
  *
  * The row is a plain React element (createElement, no JSX: the client loader
  * hands this module `require`, and `react` is one of the externals it resolves —
@@ -28,6 +28,9 @@ const SCHEME_KEY = 'dsh-550c-boot:scheme'
  *  the data-scheme attribute entirely, so nothing is overridden. */
 const SCHEME_VALUES = ['amber', 'green', 'cyan', 'white']
 const DEFAULT_SCHEME = 'amber'
+const SPEED_KEY = 'dsh-550c-boot:speed'
+const SPEED_VALUES = [0.75, 1, 1.5, 2, 3]
+const DEFAULT_SPEED = 1
 /** Skip token: thrown through the show's awaits when the user skips. */
 const CANCELLED = Symbol('dsh-550c-cancelled')
 /** How long the whole hand-off takes: the content fade (200 ms) plus the delay
@@ -74,21 +77,21 @@ function meteredSplashMsDesktop() {
 
 /** 读片头时长：上一轮实测 > 载体兜底。 */
 function readSplashMs(mode) {
-  const key = SPLASH_MS_KEY_PREFIX + (mode === 'full' ? 'full' : 'simple')
+  const key = SPLASH_MS_KEY_PREFIX + mode
   try {
     const parsed = Number(window.localStorage.getItem(key))
     if (Number.isFinite(parsed) && parsed >= SPLASH_MS_MIN && parsed <= SPLASH_MS_MAX) return parsed
   } catch (error) {
     /* private mode：读不到就用兜底 */
   }
-  const table = SPLASH_MS[mode] === undefined ? SPLASH_MS.simple : SPLASH_MS[mode]
+  const table = SPLASH_MS[mode]
   return meteredSplashMsDesktop() ? table.desktop : table.web
 }
 
 /** 写片头时长：只写合理值，写不进去就算了（下一轮继续用兜底）。 */
 function rememberSplashMs(mode, measured) {
   if (!(Number.isFinite(measured) && measured >= SPLASH_MS_MIN && measured <= SPLASH_MS_MAX)) return
-  const key = SPLASH_MS_KEY_PREFIX + (mode === 'full' ? 'full' : 'simple')
+  const key = SPLASH_MS_KEY_PREFIX + mode
   try {
     window.localStorage.setItem(key, String(Math.round(measured)))
   } catch (error) {
@@ -146,6 +149,24 @@ function writeScheme(scheme) {
   }
 }
 
+function readSpeed() {
+  try {
+    const parsed = Number(window.localStorage.getItem(SPEED_KEY))
+    return SPEED_VALUES.indexOf(parsed) >= 0 ? parsed : DEFAULT_SPEED
+  } catch (error) {
+    return DEFAULT_SPEED
+  }
+}
+
+function writeSpeed(speed) {
+  try {
+    const next = SPEED_VALUES.indexOf(Number(speed)) >= 0 ? Number(speed) : DEFAULT_SPEED
+    window.localStorage.setItem(SPEED_KEY, String(next))
+  } catch (error) {
+    /* private mode: the choice simply does not persist */
+  }
+}
+
 /** The overlay's own sheet: host geometry + the extracted animation styles. */
 const HOST_CSS = `
 :host{position:fixed;inset:0;display:block;box-sizing:border-box;z-index:2147483000;background:var(--bg,#050403)}
@@ -156,8 +177,9 @@ const HOST_CSS = `
    fade into the splash's own background, which the host now paints itself — and
    only then does that clean backdrop fade away to reveal the app. The backdrop
    is read from the animation's own --bg, so both phases agree on the colour. */
-:host(.dsh550c-out){opacity:0;transition:opacity 420ms cubic-bezier(.4,0,.2,1) 200ms}
-:host(.dsh550c-out) .dsh550c-stage{opacity:0;transition:opacity 200ms ease-out}
+:host(.dsh550c-out){opacity:0;transition:opacity calc(420ms / var(--dsh550c-fade-rate, 1)) cubic-bezier(.4,0,.2,1) calc(200ms / var(--dsh550c-fade-rate, 1))}
+:host(.dsh550c-out) .dsh550c-stage{opacity:0;transition:opacity calc(200ms / var(--dsh550c-fade-rate, 1)) ease-out}
+:host(.dsh550c-out) .dsh550c-stage *,:host(.dsh550c-out) .dsh550c-stage *::after{animation-play-state:paused !important}
 /* Height only — deliberately NOT position:fixed. A fixed stage would create a
    stacking context and trap #boot's z-index 2000 inside it, which lets the
    ported vignette (z-index 899) and scanlines paint OVER the logo. In the
@@ -178,20 +200,30 @@ const SEG_ACTIVE_RULE = '.dsh550c-seg button.on{background:#111;color:#fff;font-
 
 /** The General-settings row sheet; DSH tokens so it matches either theme. */
 const ROW_CSS = `
-.dsh550c-row{display:flex;align-items:center;gap:16px;padding:10px 0;flex-wrap:wrap}
+.dsh550c-stack{display:flex;flex-direction:column;gap:2px;width:100%}
+.dsh550c-row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:12px 0;flex-wrap:wrap;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12))}
+.dsh550c-row:last-child{border-bottom:0}
 .dsh550c-row-text{flex:1;min-width:220px}
-.dsh550c-row-title{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary,#191919)}
-.dsh550c-row-desc{margin-top:2px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,#666)}
+.dsh550c-row-title{font-size:13.5px;font-weight:500;line-height:1.45;color:var(--dsw-alias-label-primary,#191919)}
+.dsh550c-row-desc{margin-top:3px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,#666)}
 .dsh550c-row-ctrl{display:flex;align-items:center;gap:8px}
+.dsh550c-boot-controls{flex-wrap:wrap}
 .dsh550c-seg{display:inline-flex;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.35));border-radius:8px;overflow:hidden}
 .dsh550c-seg button{border:0;background:transparent;color:var(--dsw-alias-label-secondary,#666);font-family:inherit;font-size:12.5px;line-height:1.4;padding:5px 14px;cursor:pointer}
 .dsh550c-seg button+button{border-left:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.35))}
 .dsh550c-seg button:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14))}
 ${SEG_ACTIVE_RULE}
-.dsh550c-preview{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.35));background:transparent;color:var(--dsw-alias-label-primary,#191919);font-family:inherit;font-size:12.5px;line-height:1.4;padding:5px 14px;border-radius:8px;cursor:pointer}
+/* 圆角胶囊造型与 dsh-550c-skin 保持一致，单独声明以免破坏 SEG_ACTIVE_RULE 逐字契约。 */
+.dsh550c-seg{border-radius:999px;padding:2px;gap:2px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.06))}
+.dsh550c-seg button{border-radius:999px;padding:4px 12px;transition:background .12s ease,color .12s ease}
+.dsh550c-seg button+button{border-left:0}
+.dsh550c-seg button.on{box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.dsh550c-preview{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.35));background:transparent;color:var(--dsw-alias-label-primary,#191919);font-family:inherit;font-size:12.5px;line-height:1.4;padding:5px 14px;border-radius:999px;cursor:pointer;transition:background .12s ease,border-color .12s ease,opacity .12s ease}
 .dsh550c-preview:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14))}
+.dsh550c-preview.primary{background:var(--dsw-alias-brand-primary,#191919);border-color:transparent;color:#fff;font-weight:500}
+.dsh550c-preview.primary:hover{opacity:.88;background:var(--dsw-alias-brand-primary,#191919)}
 .dsh550c-preview[disabled]{opacity:.55;cursor:default}
-.dsh550c-input{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.35));background:transparent;color:var(--dsw-alias-label-primary,#111);border-radius:6px;padding:6px 10px;font:inherit;min-width:120px}
+.dsh550c-input{border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.32));background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.04));color:var(--dsw-alias-label-primary,#111);border-radius:8px;padding:7px 10px;font:inherit;font-size:12.5px;min-width:120px}
 .dsh550c-input:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4d6bfe);outline-offset:1px}
 .dsh550c-note{margin-top:6px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,#666)}
 .dsh550c-note b{color:var(--dsw-alias-label-primary,#191919);font-weight:600}
@@ -199,22 +231,22 @@ ${SEG_ACTIVE_RULE}
 .dsh550c-note.bad{color:var(--dsw-alias-label-error,#d4380d)}
 .dsh550c-link{border:0;background:transparent;padding:0;margin:0 0 0 8px;font-family:inherit;font-size:12px;color:var(--dsw-alias-brand-primary,#4d6bfe);cursor:pointer;text-decoration:underline}
 .dsh550c-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14));border-radius:6px;padding:2px 6px}
-/* 面板不能被内容撑开：首次挂载时容器宽度可能还没定下来，
-   若让内容自己决定宽度，就会停在"3 个输入挤一行并溢出"的状态，
-   直到重新挂载才回缩。这里显式占满容器并允许收缩。 */
-.dsh550c-panel-frame{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
-/* 卡片字段固定两列：auto-fit 会让它在宽容器里变成三列，占位文字全被截断。
-   满两列时每格约 300-400px，读起来才正常。 */
-.dsh550c-card-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;
-  align-items:center;width:100%;min-width:0;box-sizing:border-box}
+.dsh550c-section-head{display:flex;align-items:center;gap:10px;margin:20px 0 4px;width:100%}
+.dsh550c-section-head:first-child{margin-top:2px}
+.dsh550c-section-name{font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,#8a8a8a);white-space:nowrap}
+.dsh550c-section-rule{flex:1;height:1px;background:var(--dsw-alias-border-l2,rgba(127,127,127,.22))}
+/* 面板页壳（状态概览 + 吸顶胶囊切换条 + 卡片容器）来自 src/page-contract.js 的
+   PANEL_SHELL_CSS —— 那一段与 dsh-550c-skin 逐字相同，由契约检查钉住。 */
+/* 身份卡字段固定两列，每格带清晰标签，不再只靠 placeholder 猜字段 */
+.dsh550c-card-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;align-items:end;width:100%;min-width:0;box-sizing:border-box;margin-top:8px}
+.dsh550c-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.dsh550c-field-label{font-size:11.5px;color:var(--dsw-alias-label-secondary,#666);letter-spacing:.02em}
+.dsh550c-field-photo{display:flex;align-items:center;gap:8px;min-width:0}
 .dsh550c-card-fields .dsh550c-input{width:100%;min-width:0;max-width:100%;box-sizing:border-box;flex:none}
 .dsh550c-card-fields .dsh550c-preview{justify-self:start}
-/* 文件选择框与头像也要服从网格：否则文件框按自身内容撑开，会顶破列宽。 */
-.dsh550c-card-fields input[type=file]{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
-.dsh550c-card-fields img{justify-self:start;width:32px;height:32px;object-fit:cover;border-radius:3px;border:1px solid rgba(255,255,255,.3)}
-/* 窄容器（手机/窄窗）退回单列，避免两列各 130px 挤成一团。 */
+.dsh550c-card-fields input[type=file]{width:100%;min-width:0;max-width:100%;box-sizing:border-box;padding:5px 8px}
+.dsh550c-card-fields img{flex:none;width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.35))}
 @media (max-width: 620px){.dsh550c-card-fields{grid-template-columns:minmax(0,1fr)}}
-.dsh550c-panel-card{width:100%;min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden}
 .dsh550c-row{min-width:0;max-width:100%}
 .dsh550c-row-text{min-width:0}
 .dsh550c-row-ctrl{min-width:0;max-width:100%;flex-wrap:wrap}
@@ -225,7 +257,8 @@ function ensureRowStyle() {
   if (document.getElementById(ROW_STYLE_ID) !== null) return
   const style = document.createElement('style')
   style.id = ROW_STYLE_ID
-  style.textContent = ROW_CSS
+  // 页壳样式来自 src/page-contract.js（与 skin 逐字相同），拼在行样式后面。
+  style.textContent = ROW_CSS + '\n' + PANEL_SHELL_CSS
   document.head.appendChild(style)
 }
 
@@ -292,26 +325,14 @@ function ensureHostSheet() {
 /**
  * Retire the host half's first frame.
  *
- * `lib/index.js` contributes an index-injection row that covers the screen with
- * the splash's own opening colour *before the shell exists* — that is the only
- * way to keep DSH's boot card off the glass, because a client plugin is
- * materialised long after the card is painted (measured: card 67 ms, this
- * bundle 338 ms, card disposed 517 ms). The splash paints the same colour
- * itself, so calling this on the same task as mounting the overlay swaps them
- * inside one frame: no seam, no flash, nothing left behind. The injected script
- * watches the boot card and carries its own timeout, so a client half that never
- * arrives cannot leave a black window behind.
+ * Defined in src/boot-failsafe.js (endFirstFrame → releaseFirstFrame), which owns
+ * the ordering contract: call handle.end() first, clear the handle only after it
+ * succeeded, and remove the CSS cover even when handle.end() threw. Idempotent —
+ * the second call is a no-op that returns the first recorded reason.
+ *
+ * 这里的注释只是说明「为什么这个文件里没有 endFirstFrame 的定义」：它必须只有一份，
+ * 否则拼接出来的 bundle 里会出现两个同名声明。
  */
-function endFirstFrame() {
-  const handle = window[FIRST_FRAME_GLOBAL]
-  if (handle === undefined || handle === null) return
-  delete window[FIRST_FRAME_GLOBAL]
-  try {
-    handle.end()
-  } catch (error) {
-    console.error('[dsh-550c-boot] first frame refused to end', error)
-  }
-}
 
 /**
  * Make the Desktop window's caption buttons belong to the splash.
@@ -430,16 +451,26 @@ function adaptCaption(host) {
  * @returns the live overlay record, or null when nothing was mounted
  */
 function mountOverlay(force) {
+  // URL 旁路（?dsh-no-boot）：宿主半边已经不注入首帧，客户端也绝不自动挂片头。
+  // 预览按钮是显式动作，不受影响。
+  if (force !== true && bootBypassRequested()) {
+    releaseFirstFrame('url-bypass')
+    return null
+  }
   // 非 force（自动播放）时每个文档只放一次：
   // 思考/流式输出期间客户端会重渲染，原来每次都会把片头重新拉起来 ✗
   if (force !== true) {
     if (dsh550cGet('splashPlayed') === true) return null
-    dsh550cSet('splashPlayed', true)
   }
   if (liveOverlay !== null) return liveOverlay
 
   const stored = readMode()
   if (!force && stored === 'off') return null
+  if (!force) {
+    const uegOn = typeof readLoginScreen === 'function' && readLoginScreen() === 'ueg'
+    const chained = typeof readLoginChain === 'function' && readLoginChain() === 'on'
+    if (uegOn && !chained) return null
+  }
   const mode = stored === 'full' ? 'full' : 'simple'
 
   if (document.body === null) {
@@ -449,11 +480,42 @@ function mountOverlay(force) {
     return null
   }
 
-  const shell = buildOverlayShell(mode)
-  const record = createOverlaySession(mode, shell.host, shell.dragBand)
-  startOverlayShow(record, mode)
-  liveOverlay = record
-  return record
+  // 三步挂载收进同一个 try/catch/finally（src/boot-failsafe.js）：任何一步抛错都
+  // 主动放掉宿主首帧并拆掉已挂载的遮罩，绝不留下黑屏。
+  // splashPlayed 只在启动成功后才置位 —— 失败时本次文档还能安全重试。
+  const attempt = mountSplashSafely(overlayMountSteps(mode, force))
+  return attempt.ok ? attempt.record : null
+}
+
+/**
+ * mountSplashSafely 的 steps：把「怎么挂」和「失败怎么收」分开写。
+ *
+ * 抽出来的理由和 createOverlaySession 一样：mountOverlay 只该回答「要不要挂」，
+ * 而这七个回调回答「挂的每一步做什么、失败时谁负责拆」。
+ */
+function overlayMountSteps(mode, force) {
+  return {
+    buildShell: () => buildOverlayShell(mode),
+    createSession: (shell) => createOverlaySession(mode, shell.host, shell.dragBand),
+    adopt: (record) => {
+      liveOverlay = record
+    },
+    startShow: (record) => {
+      startOverlayShow(record, mode)
+      return true
+    },
+    commit: () => {
+      if (force !== true) dsh550cSet('splashPlayed', true)
+    },
+    disposeRecord: (record) => record.dispose(),
+    removeShell: (shell) => {
+      shell.dragBand.remove()
+      shell.host.remove()
+    },
+    release: (record) => {
+      if (record !== null && liveOverlay === record) liveOverlay = null
+    },
+  }
 }
 
 /**
@@ -516,10 +578,12 @@ function createOverlaySession(mode, host, dragBand) {
     enhance: null,
     caption: null,
     finished: false,
+    exitReason: null,
     fadeTimer: null,
     watchdog: null,
     dispose: null,
     startedAt: 0,
+    speed: DEFAULT_SPEED,
   }
 
   record.skip = () => {
@@ -527,6 +591,13 @@ function createOverlaySession(mode, host, dragBand) {
   }
 
   record.onKey = (event) => {
+    // Shift+Escape = 一键旁路：立刻放掉宿主首帧并拆遮罩，不等淡出。
+    // 普通 Escape 仍然是片头自己的跳过（走淡出），不劫持任何其它按键。
+    if (isBypassKey(event)) {
+      releaseFirstFrame('shift-escape')
+      record.finish('bypassed')
+      return
+    }
     if (event.key === 'Escape') record.skip()
   }
 
@@ -544,27 +615,42 @@ function createOverlaySession(mode, host, dragBand) {
     // The splash owns the first act and nothing else; the login phase (src/login.js)
     // starts here, from the single exit every path already funnels through. It also
     // announces the hand-off, so a separately installed login plugin can take over.
-    if (!pluginTornDown) startLoginPhase()
+    // Shift+Escape 急救旁路必须直接进工作区，绝不再拉起第二段动画。
+    if (!pluginTornDown && record.exitReason !== 'bypassed') startLoginPhase()
   }
 
   record.finish = (reason) => {
     if (record.finished) return
     record.finished = true
-    // 只有"片子自己播完"才是有效样本：跳过、看门狗、启动异常都会让间隔变短，
-    // 拿它们回写只会让下一轮的淡出排程一次比一次早。
+    record.exitReason = reason ?? null
+    if (record.show !== null) record.show.cancel()
+    // 只有"片子自己播完"才是有效样本：按倍速归一化回 1× 基准再回写，
+    // 这样切倍速后开机音乐淡出依然按比例贴合片尾。
     if (reason === 'played' && record.startedAt > 0) {
-      rememberSplashMs(mode, performance.now() - record.startedAt)
+      rememberSplashMs(mode, (performance.now() - record.startedAt) * (record.speed || DEFAULT_SPEED))
     }
     if (record.watchdog !== null) {
       window.clearTimeout(record.watchdog)
       record.watchdog = null
     }
-    // 片头结束 = 音乐淡出的起点。渐弱比片头自己的 620ms 长，
-    // 免得音乐在画面消失的那一刻硬切（硬切会爆音）。
-    // 这条路径是片头唯一的收口 —— 播完、Esc 跳过、点击跳过、看门狗兜底都汇到这儿。
-    fadeOutBootMusic(reason === 'played' ? BOOT_TAIL_FADE_MS : FADE_MS)
+    // 连播到 UEG：若两边选了同一首歌且正在播，无缝平滑过渡给 UEG 接管；
+    // 否则按 fadeMs 紧收 550C 音乐，避免 2.5s 余韵和 UEG 语音/曲目撞车。
+    const chainingUeg =
+      reason !== 'bypassed' &&
+      typeof readLoginScreen === 'function' &&
+      readLoginScreen() === 'ueg' &&
+      typeof readLoginChain === 'function' &&
+      readLoginChain() === 'on'
+    const fadeRate = Math.max(1, record.speed || DEFAULT_SPEED)
+    const fadeMs = Math.round(FADE_MS / fadeRate)
+    host.style.setProperty('--dsh550c-fade-rate', String(fadeRate))
+    if (chainingUeg && typeof canHandoffBootToUegMusic === 'function' && canHandoffBootToUegMusic()) {
+      handoffBootMusicToUeg()
+    } else {
+      fadeOutBootMusic(reason === 'played' && !chainingUeg ? BOOT_TAIL_FADE_MS : fadeMs)
+    }
     host.classList.add('dsh550c-out')
-    record.fadeTimer = window.setTimeout(record.dispose, FADE_MS + 40)
+    record.fadeTimer = window.setTimeout(record.dispose, fadeMs + 40)
   }
 
   return record
@@ -582,15 +668,15 @@ function createOverlaySession(mode, host, dragBand) {
  */
 function startOverlayShow(record, mode) {
   const host = record.host
+  const speed = readSpeed()
+  record.speed = speed
 
-  // Absolute watchdog. The show has its own end, the click/Esc skip and a catch
-  // around startup, but this is the one guarantee that matters on a daily-driver
-  // install: the splash can never outlive its own animation and lock the user
-  // out of Settings — which is where the switch that disables it lives.
+  // Absolute watchdog. Scaled inversely with playback speed so 0.75x never
+  // trips early and 2x doesn't linger unnecessarily if anything stalls.
   record.watchdog = window.setTimeout(() => {
     console.error('[dsh-550c-boot] watchdog fired; dismissing the splash')
     record.finish()
-  }, mode === 'full' ? 30000 : 12000)
+  }, Math.max(8000, Math.round((mode === 'full' ? 30000 : 12000) / speed)))
 
   try {
     const shadow = host.attachShadow({ mode: 'open' })
@@ -600,45 +686,35 @@ function startOverlayShow(record, mode) {
 
     const stage = document.createElement('div')
     stage.className = 'dsh550c-stage'
-    stage.innerHTML = mode === 'full' ? BOOT_MARKUP + APP_MARKUP : BOOT_MARKUP
     shadow.appendChild(stage)
 
-    // Content upgrades (terminal texture, self-consistent data, panel depth)
-    // live outside the ported code, so re-extracting never loses them.
+    stage.innerHTML = mode === 'full' ? BOOT_MARKUP + APP_MARKUP : BOOT_MARKUP
     record.enhance = enhanceShow(stage, { mode: mode })
+    record.show = createShow(stage, { mode: mode, speed: speed, cancelled: CANCELLED })
 
     // After enhanceShow: --caption-fill / --caption-symbol are defined by the
     // enhancement sheet, so reading them any earlier silently falls back to the
     // built-in default and the strip keeps the wrong colour for the whole splash.
     record.caption = adaptCaption(host)
 
-    // UEG 档例外：片头马上会被摘掉，而 UEG 的 iframe 还没挂上 ——
-    // 这里撤退黑帧的话，中间那一段会露出 DSH 的原生加载卡（实测就是这个问题）。
-    // 改由 UEG iframe 的 load 事件撤退；万一 UEG 没挂上，宿主侧 12 秒兜底会自动撤。
-    // 开机音乐同样归 UEG 让位：UEG 自带男声配音，两个一起响会撞。
-    let uegOwnsFirstFrame = false
-    try {
-      uegOwnsFirstFrame = typeof readLoginScreen === 'function' && readLoginScreen() === 'ueg'
-    } catch (error) {
-      uegOwnsFirstFrame = false
-    }
-
-    record.show = createShow(stage, { mode: mode, cancelled: CANCELLED })
+    // 550C 片头既已上屏（无论是独立片头还是 550C → UEG 连播），立刻在同一任务内接管宿主黑帧，
+    // 避免任何情况下首帧黑屏盖在片头上面。
     host.addEventListener('click', record.skip)
     window.addEventListener('keydown', record.onKey, true)
-    // 开机音乐：只配 550C 片头，UEG 档不配（见上面）。
     startBootMusic()
-    // 片头总时长 = 上一轮实测（没有就按载体兜底，见 SPLASH_MS）。
-    // 淡出按它提前排程，收尾落在画面结束后 0.5 秒。
+    // 片头总时长 = 上一轮 1× 实测 ÷ 当前倍速，淡出排程自动跟着倍速缩放。
     record.startedAt = performance.now()
-    scheduleBootFade(readSplashMs(mode))
+    scheduleBootFade(Math.round(readSplashMs(mode) / speed))
     // 第一个回调 = 播完（可回写时长），第二个 = 被跳过/取消（不回写）。
     record.show.start().then(() => record.finish('played'), () => record.finish('skipped'))
     // Last statement of the same task that put the overlay on screen: the host
     // half's first frame and this shadow root swap inside one paint.
-    if (!uegOwnsFirstFrame) endFirstFrame()
+    endFirstFrame('splash-mounted')
   } catch (error) {
     console.error('[dsh-550c-boot] show failed to start', error)
+    // 启动失败必须主动放掉宿主首帧：否则只能等宿主 12 秒兜底，
+    // 表现就是用户对着黑屏干等。releaseFirstFrame 幂等且必移除 CSS cover。
+    releaseFirstFrame('show-start-failed')
     record.finish()
   }
 }
@@ -670,143 +746,93 @@ function SkinPromoRow() {
 }
 
 /**
- * 设置行：先落「通用」页，等「550C」页出现再搬过去。
+ * 设置行：只往「550C」页的三个子 slot 里挂。
  *
  * 背景（实测）：两个插件曾经都往 `settings.general.item` 里插、还用了同一批 order 号
- * （26/27/28）。同号在稳定排序里按注册顺序排，结果通用页变成两个插件逐行交替：
- * 17 行里 6 行是本系列的，"550C 开机动画 · 550C 皮肤 · 开机动画配色 · CRT 气氛 · …"。
- * 所以皮肤改成自己声明一页，本插件把行搬过去；插槽名只能声明一次（重复的 children 表会抛），
- * 因此这里是注入皮肤声明的那一页，而不是自己再声明一页。
+ * （26/27/28）。同号在稳定排序里按注册顺序排，结果通用页变成两个插件逐行交替。
+ * 页面协调器（src/page-contract.js）保证「550C」页一定存在 —— 谁先加载谁创建 ——
+ * 所以这里不再需要「先落通用页、等页出现再搬」的主从 fallback。
  *
- * 为什么是"先落再搬"而不是"先判断再落"：`inject` 的回调在插槽【声明的那一刻】就跑，
- * 而通用页由设置壳声明，远早于第三方插件声明自己的页 —— 所以通用页问起来时，
- * 诚实的答案只能是"通用页"。等 550C 页出现，再把行搬过去（register 返回 disposer，
- * 同一个 id 在同一个 list 插槽里注册两次会抛，所以搬之前必须先 dispose）。
+ * boot 的行只落在两个 anim slot 与一个兜底的 look slot；register 一律走
+ * dsh550cSafeRegister，重复 apply 不会抛。
  */
 function installSettingsRows(ctx) {
-  /** 落在共享的「通用」账本上时的 disposer 集合。 */
-  let inGeneral = null
-  /** 落在「550C」页上时的 disposer 集合。 */
-  let onSeries = null
-
-  const placeInGeneral = () => {
-    const placed = [
-      ctx.slots.register({ name: 'settings.general.item', id: 'boot-550c', order: 26 }, SettingsRow),
-      ctx.slots.register({ name: 'settings.general.item', id: 'boot-550c-scheme', order: 27 }, SchemeRow),
-      ctx.slots.register({ name: 'settings.general.item', id: 'boot-550c-update', order: 28 }, VersionRow),
-      ctx.slots.register({ name: 'settings.general.item', id: 'boot-550c-skin-promo', order: 29 }, SkinPromoRow),
-      ctx.slots.register({ name: 'settings.general.item', id: 'boot-550c-login', order: 29 }, LoginRow),
-      // 通用页是共享账本，别去动别人的号：开机音乐整个追加到末尾。
-      // 550C 页上它是 70（挨着片头那两行），通用页上只能排最后 ——
-      // 这个页只有在 550C 页不存在时才会出现，是兜底，不是主场。
-      ctx.slots.register({ name: 'settings.general.item', id: 'boot-550c-music', order: 30 }, MusicRow),
-    ]
-    inGeneral = () => {
-      for (const dispose of placed) dispose()
-    }
-  }
-
-  /**
-   * 「550C」页上的号段从 50 起，不是 10 —— 那一页的前四行是皮肤的
-   * （配色 10、气氛 20、仪表盘 30、控制台外观 40）。把老的 26/27/28 照搬过去，
-   * 等于把当初要修的撞号原样复制到另一页。系列的约定是按十位分段：
-   * 皮肤占 10..40，本插件占 50..85，后来的插件往缝里插。
-   */
-  const placeOnSeries = () => {
-    const placed = [
-      ctx.slots.register({ name: 'settings.550c.anim.550c', id: 'boot-550c', order: 50 }, SettingsRow),
-      ctx.slots.register({ name: 'settings.550c.anim.550c', id: 'boot-550c-scheme', order: 60 }, SchemeRow),
-      ctx.slots.register({ name: 'settings.550c.anim.550c', id: 'boot-550c-music', order: 70 }, MusicRow),
-      ctx.slots.register({ name: 'settings.550c.anim.550c', id: 'boot-550c-update', order: 80 }, VersionRow),
-      ctx.slots.register({ name: 'settings.550c.anim.550c', id: 'boot-550c-skin-promo', order: 85 }, SkinPromoRow),
-      // 「外观」页是皮肤的地盘；皮肤不在时放一行推荐，免得整页空白 ✗
-      // 这一行只在皮肤缺席时才有内容（SkinPromoRow 自己会 return null），
-      // 但它仍然占用「外观」页的一个号 —— 那个页的 10..40 是皮肤的，
-      // 所以兜底行排到 90，别去挤别人的段位。
-      ctx.slots.register({ name: 'settings.550c.item', id: 'boot-550c-skin-promo-look', order: 90 }, SkinPromoRow),
-      ctx.slots.register({ name: 'settings.550c.anim.ueg', id: 'boot-550c-login', order: 80 }, LoginRow),
-    ]
-    onSeries = () => {
-      for (const dispose of placed) dispose()
-    }
-  }
-
-  // 550C 页的子插槽先注入：同一轮里两个插槽都声明时，页内的那份要先挂上。
-  ctx.slots.inject('settings.550c.item', () => {
-    // 页面赢了：先把通用页那份收掉，否则同一批行会在两个账本里各渲染一遍。
-    inGeneral?.()
-    inGeneral = null
-    placeOnSeries()
-    return () => {
-      onSeries?.()
-      onSeries = null
-      // 页面没了（皮肤被运行期卸载）：退回共享账本，别让这个插件一行设置都不剩。
-      // try：卸载可能与 shell 自己的拆除赛跑，往已经消失的插槽里注册会抛。
-      try {
-        if (inGeneral === null) placeInGeneral()
-      } catch (error) {
-        /* 通用页也没了，没有可退的地方 */
+  const placed = [
+    ctx.slots.inject('settings.550c.anim.550c', () => {
+      const disposers = [
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c-sec-main', order: 50 }, () => React.createElement(SectionHead, { title: '550C 片头' })),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c', order: 52 }, SettingsRow),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c-speed', order: 56 }, SpeedRow),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c-scheme', order: 60 }, SchemeRow),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c-sec-music', order: 68 }, () => React.createElement(SectionHead, { title: '开机音乐' })),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c-music', order: 70 }, MusicRow),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c-sec-sys', order: 78 }, () => React.createElement(SectionHead, { title: '插件管理' })),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c-update', order: 80 }, VersionRow),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.550c', id: 'boot-550c-skin-promo', order: 85 }, SkinPromoRow),
+      ]
+      return () => {
+        for (const dispose of disposers) dispose()
       }
+    }),
+    ctx.slots.inject('settings.550c.anim.ueg', () => {
+      const disposers = [
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.ueg', id: 'boot-550c-login', order: 80 }, LoginRow),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.ueg', id: 'boot-550c-sec-ueg-music', order: 82 }, () => React.createElement(SectionHead, { title: 'UEG 背景音乐' })),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.ueg', id: 'boot-550c-ueg-music', order: 84 }, UegMusicRow),
+      ]
+      return () => {
+        for (const dispose of disposers) dispose()
+      }
+    }),
+    // 「外观」页是皮肤的地盘（10..59）；皮肤不在时这一行才有内容（SkinPromoRow 自己
+    // 会 return null），所以兜底行排到 90，别去挤别人的段位。
+    ctx.slots.inject('settings.550c.item', () =>
+      dsh550cSafeRegister(ctx, { name: 'settings.550c.item', id: 'boot-550c-skin-promo-look', order: 90 }, SkinPromoRow),
+    ),
+  ]
+  return () => {
+    for (const dispose of placed) {
+      if (typeof dispose === 'function') dispose()
     }
-  })
-
-  ctx.slots.inject('settings.general.item', () => {
-    if (onSeries === null) placeInGeneral()
-    return () => {
-      inGeneral?.()
-      inGeneral = null
-    }
-  })
+  }
 }
 
 /**
- * 声明「550C」设置页 —— 这个页面**只有一个主人：boot**。
+ * 参与「550C」设置页的平等选举 —— 页面不是 boot 独占的。
  *
- * 皮肤（dsh-550c-skin）不声明页面，只往 boot 声明的子插槽里加行；它自己的测试
- * 里就有一条断言钉着"不许注册 settings.section"。所以这里不做任何"皮肤在就让位"
- * 的判断：让位的结果是没人声明，整页消失，两边插进去的行全部落空。
- *
- * 早先这里挂着一个 1.5 秒的 setInterval，理由是"皮肤被禁用时页面会空"。
- * 那个理由建立在"皮肤声明页面"这个错误前提上，所以轮询一起删了：
- * ctx.slots.inject 本来就会等到插槽声明的那一刻，不需要定时器。
+ * 协议在 src/page-contract.js：谁先 claim 谁创建页面，后到者只挂自己的行；
+ * owner 释放（disposer / 插件 teardown）时立刻重新选举，页面不会永久空白。
+ * 皮肤在场与否【不参与】判断：让位的结果是两边都装时整页消失。
  */
 function installPageClaim(ctx) {
-  // 【只有一个主人】「550C」设置页由本插件声明，皮肤只往它的子插槽里加行
-  // （dsh-550c-skin 的测试里有一条断言：它**不许**再注册 settings.section）。
-  //
-  // 所以这里不能"皮肤在场就让位" —— 让位的结果是没人声明，整页消失，
-  // 两边插进去的行全部落空。0.5.2 的结构重构一度这么写过，是靠皮肤仓库的
-  // 契约测试才抓回来的：皮肤根本没有页，只有行。
-  if (dsh550cGet('bootPageOwned') === true) return
-  dsh550cSet('bootPageOwned', true)
-  ctx.slots.inject('settings.section', () =>
-    ctx.slots.register(
-      {
-        name: 'settings.section',
-        id: '550c',
-        order: 30,
-        label: () => '550C',
-        // 子插槽的声明只在 src/panel.js 里写一次，这里只引用 ——
-        // 以后加新动画时不会再出现"页面声明了、行注册的地方忘了改"的崩。
-        children: Object.assign({}, PANEL_SLOTS),
-      },
-      Panel550c,
-    ),
-  )
+  return dsh550cClaimPage(ctx, {
+    id: 'dsh-550c-boot',
+    order: 30,
+    label: () => '550C',
+    Component: Panel550cBoot,
+  })
 }
 
 /**
- * 片头关掉、只留登录授权时的入口。
+ * 片头不播放、由登录授权独立开场时的入口。
  *
- * 登录是独立相位，不是片头的子步骤：片头关着的时候没人会调交接函数，
- * 想要"只要授权界面"的用户否则两边都拿不到。延迟 150ms 让设置行先渲染完。
+ * 两种情况都走这里：
+ *   ① 550C 片头关闭 + UEG 开启；
+ *   ② 550C 片头非关闭 + UEG 开启 + 连播关闭（UEG 独立开场，片头在 mountOverlay 阶段已让位）。
+ * URL ?dsh-no-boot 旁路时绝不自动拉起 UEG。
  */
 function installLoginWithoutSplash(ctx) {
-  const splashOff = readMode() === 'off'
+  if (bootBypassRequested()) {
+    releaseFirstFrame('url-bypass')
+    return
+  }
   const loginOn = readLoginScreen() !== 'off'
-  if (!splashOff || !loginOn) return
+  const chained = typeof readLoginChain === 'function' && readLoginChain() === 'on'
+  const splashWillPlay = readMode() !== 'off' && (!loginOn || chained)
+  if (splashWillPlay || !loginOn) return
   ctx.effect(() => {
-    const timer = window.setTimeout(() => startLoginPhase(), 150)
+    const delay = readLoginScreen() === 'ueg' ? 0 : 150
+    const timer = window.setTimeout(() => startLoginPhase(), delay)
     return () => window.clearTimeout(timer)
   }, 'dsh-550c-boot: login without the splash')
 }
@@ -817,15 +843,21 @@ function installLoginWithoutSplash(ctx) {
  * 片头故意不是槽位贡献（原因见 mountOverlay 的注释），所以它没有天然的
  * 生命周期，只能由这个 effect 负责。
  */
-function installTeardown(ctx) {
+function installTeardown(ctx, releaseRows, releasePage) {
   ctx.effect(
     () => () => {
       pluginTornDown = true
+      // 页面与行的释放必须在最后：页面协调器在 owner 释放后会立刻重新选举，
+      // 存活的插件接手重建，页面不会永久空白。
+      releaseRows()
+      releasePage()
       liveLogin?.dispose()
       if (bootSplash !== null) bootSplash.dispose()
       if (liveOverlay !== null) liveOverlay.dispose()
-      // 插件被关掉时音乐必须立刻停：那 1.5 秒的淡出是留给片头正常收尾的。
-      stopBgm()
+      // 插件被关掉时音乐必须立刻停：清掉在途读盘与淡出定时器。
+      stopBgmImmediate()
+      // 卸载必须放掉宿主首帧：遮罩拆了而 cover 还在，用户看到的就是永久黑屏。
+      releaseFirstFrame('plugin-teardown')
     },
     'dsh-550c-boot: splash teardown',
   )
@@ -835,25 +867,26 @@ function installTeardown(ctx) {
  * 插件入口。
  *
  * 四件事分开装，各自能单独读：
- *   设置行（含"通用页 → 550C 页"的搬迁）
- *   550C 页归属（皮肤不在时由 boot 声明）
+ *   设置行（只往 550C 页的三个子 slot 挂）
+ *   550C 页平等选举（谁先加载谁创建）
  *   无片头时的登录相位
- *   卸载清理
+ *   卸载清理（先释放行与页面，再拆片头）
  */
 function apply(ctx) {
   // 客户端重连 / 热重挂载会再次调用 apply：
   // 重复 register 同一个 slot id 会抛错，抛错之后 550C 面板就注册不上了
   // —— 表现就是"设置里 550C 那个按键不见了，只能重启找回来" ✗
+  // 所以：行与页面都走幂等注册（dsh550cSafeRegister / dsh550cClaimPage），
+  // 这里只挡住片头与登录相位的重复启动。
   if (dsh550cGet('applied') === true) {
-    console.info('[dsh-550c-boot] apply 已执行过，跳过重复注册')
-    return
+    console.info('[dsh-550c-boot] apply 已执行过，跳过重复启动（设置行与页面仍幂等重挂）')
   }
   dsh550cSet('applied', true)
 
-  installSettingsRows(ctx)
-  installPageClaim(ctx)
+  const releaseRows = installSettingsRows(ctx)
+  const releasePage = installPageClaim(ctx)
   installLoginWithoutSplash(ctx)
-  installTeardown(ctx)
+  installTeardown(ctx, releaseRows, releasePage)
 }
 
 /**
@@ -868,14 +901,6 @@ function apply(ctx) {
  * effect, so disabling the plugin removes whatever this started.
  */
 const bootSplash = mountOverlay(false)
-// 互斥：UEG 档自带完整的三幕片头，所以 UEG 开着就别再播 550C 片头 ——
-// 两者都开会先播 17 秒片头、再播 UEG 三幕，等于两段片头。
-// 注意 bootSplash 是 const，只调 dispose()、不重新赋值。
-try {
-  if (bootSplash !== null && typeof readLoginScreen === 'function' && readLoginScreen() === 'ueg') bootSplash.dispose()
-} catch (error) {
-  console.error('[dsh-550c-boot] splash exclusion failed', error)
-}
 
 exports.name = 'boot-550c'
 exports.inject = ['slots']

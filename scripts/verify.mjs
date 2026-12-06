@@ -57,8 +57,8 @@ const args = parseArgs(process.argv.slice(2))
  * localStorage 会在用户存第三首的时候才炸；渐弱线断了，音乐会在片头结束
  * 那一刻硬切。浏览器套件查不到这些（它只看得见渲染出来的文字）。
  *
- * 嗅探表用 preview/voice/ 里那 10 个真实 wav 来验 —— 合成头谁都能写，
- * 真实文件才不会骗人。
+ * 嗅探表可用开发态 preview/voice/ 里的真实 wav 来验；它们【不进入发布包】，
+ * 目录不存在时只跑合成文件头，发布边界由 check-release-boundary.mjs 另行守住。
  */
 function extractFunction(source, marker) {
   const start = source.indexOf(marker)
@@ -106,12 +106,12 @@ function runStaticChecks() {
     if (sniff !== null) {
       check('嗅探函数可执行', true, 'sniffAudioMime')
 
-      // 真实文件：preview/voice/ 里那些 wav。
+      // 开发态真实文件（不随包发布）：preview/voice/ 里那些 wav。
       const voiceDir = resolve(root, 'preview/voice')
       const wavFiles = existsSync(voiceDir)
         ? readdirSync(voiceDir).filter((name) => name.endsWith('.wav')).sort()
         : []
-      check('有真实 wav 可验', wavFiles.length > 0, wavFiles.length + ' 个')
+      check('开发态 wav 可选验证', true, wavFiles.length + ' 个')
       for (const name of wavFiles) {
         const head = new Uint8Array(readFileSync(resolve(voiceDir, name)).subarray(0, 16))
         const mime = sniff(head)

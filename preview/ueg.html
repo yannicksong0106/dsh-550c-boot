@@ -724,7 +724,8 @@ var barsSettleAt = 0
      所以第一次点击之后再播；音频结束会派发 ueg:voice-end，后续每一幕的推进
      都挂在这个事件上（语音没播完不推进 —— 上游那套节奏就是这么来的）。   */
   const voice = document.getElementById('voice')
-  const voiceUrl = new URLSearchParams(location.search).get('voice')
+  const voiceParam = new URLSearchParams(location.search).get('voice')
+  const voiceUrl = voiceParam !== null && voiceParam !== 'male' && voiceParam !== 'female' && /[./]/.test(voiceParam) ? voiceParam : null
   if (voiceUrl !== null) voice.src = voiceUrl
   voice.addEventListener('ended', () => document.dispatchEvent(new CustomEvent('ueg:voice-end')))
   let voiceStarted = false
@@ -1227,54 +1228,140 @@ var barsSettleAt = 0
      "何时出现"仍由 CSS 的 l-appear 在 1980ms 控制，与按钮同步。 */
   clock0 = performance.now()
   globeLoop()
-  /* ── 配音引擎：两版声音（?voice=male|female）+ 静音开关（?audio=0）─────────
-     设计原则（用户明确要求）：**动画决定画面**，配音只是跟着画面播，绝不反过来卡画面。
-     所以这里只"发起播放"，从不 await；被浏览器的自动播放策略拦下时，
-     会在用户第一次点击页面时自动补播当前那一句 —— 不需要任何确认按钮。
-     以后接进插件时，这个开关放进控制面板让用户决定是否关闭配音。 */
-  // 相对路径：预览页（/ueg.html）解析成 /voice/，插件页（/ueg/）自动变成 /ueg/voice/
+  /* ── 配音引擎：MiMo 合成中/英双语 × 女/男双音色（?voice=female|male&lang=en|zh）──
+     设计原则：**动画决定画面**，配音预加载跟拍，绝不反过来卡画面；
+     文件缺失或播放异常时自动回落系统 TTS，自动播放策略拦截则在首次交互补播；
+     每次人声起止通过 postMessage 通知父页，让 UEG 背景音乐平滑闪避（duck）绝不撞声。 */
   const VOICE_DIR = 'voice/'   // 相对路径；file:// 直接打开时也按同目录解析
-  // 默认女声（已定稿）；?voice=male 切男声；?audio=0 静音
+  // 默认英文女声；?voice=male 切男声；?lang=zh 切中文；?audio=0 静音
   const VOICE_VARIANT = new URLSearchParams(location.search).get('voice') === 'male' ? 'male' : 'female'
+  const VOICE_LANG = new URLSearchParams(location.search).get('lang') === 'zh' ? 'zh' : 'en'
+  const VOICE_PREFIX = VOICE_LANG === 'zh' ? `zh-${VOICE_VARIANT}` : VOICE_VARIANT
   const AUDIO_ON = new URLSearchParams(location.search).get('audio') !== '0'
-  /* 整段旁白只加载【一个】音频文件，到哪一拍就 seek 到那一句的起点。
-     为什么不每句一个文件：按静音切分难免把一个词的尾音切给下一段，
-     播放时就变成"最后一个词没读完、卡一下又立马补上"。
-     单音轨 + seek 之后，句间没有任何重新加载与拼接 —— 这种断裂从生成条件上就消失了。 */
-  const CUES = { female: [0.08, 3.77, 8.63, 11.16, 13.95], male: [0, 4.66, 9.58, 12.27, 15.28] }
-  let cueTable = CUES
+  const VOICE_LINES = VOICE_LANG === 'zh'
+    ? [
+        '',
+        '地球联合政府。访问终端。',
+        '五五零C正在核验您的身份。',
+        '访问许可已签发。',
+        '核验完成。身份已确认。',
+        '欢迎回来。',
+      ]
+    : [
+        '',
+        'United Earth Government. Access terminal.',
+        'Five five zero C is verifying your identity.',
+        'Access permit issued.',
+        'Verification complete. Identity confirmed.',
+        'Welcome back.',
+      ]
+  const VOICE_BANK = new Array(VOICE_LINES.length).fill(null)
+  const VOICE_BROKEN = new Set()
+  if (AUDIO_ON && at === null) {
+    for (let i = 1; i < VOICE_LINES.length; i += 1) {
+      const clip = new Audio(`${VOICE_DIR}voice-${VOICE_PREFIX}-${String(i)}.wav`)
+      clip.preload = 'auto'
+      clip.addEventListener('error', () => { VOICE_BROKEN.add(i) }, { once: true })
+      VOICE_BANK[i] = clip
+    }
+  }
   let pendingLine = 0
   let pendingUntil = 0
-  // 异步读一次真实起点（重生成配音后无需改代码）；读不到就用内嵌这份
-  fetch(`${VOICE_DIR}voice-cues.json`)
-    .then((response) => response.json())
-    .then((table) => { cueTable = table })
-    .catch(() => {})
-
-  /* 每句一个独立音频文件 —— 这是最稳的：
-     单音轨 + seek 的每一版都在跟"切点在哪"较劲（下一句词头被读出来、硬切、URL 撑爆 431…）。
-     一个文件播完自然就停，物理上不可能串到下一句。
-     切分由 Python 逐句量出真实边界（见 split-voice.py / resplit.py）。 */
   let audioCtx = null
   let activeAudio = null
+  let voiceSpeaking = false
+  let voiceDuckGuard = null
 
-  /** 第 n 句：播它自己的那个文件。从不 await，也不打断画面。 */
+  function notifyParent(msg) {
+    if (window.parent === window) return
+    try { window.parent.postMessage(msg, '*') } catch { /* 跨域就算了 */ }
+  }
+
+  function markVoiceStart() {
+    if (voiceDuckGuard !== null) window.clearTimeout(voiceDuckGuard)
+    voiceDuckGuard = window.setTimeout(markVoiceEnd, 6000)
+    if (!voiceSpeaking) {
+      voiceSpeaking = true
+      notifyParent('ueg:voice-start')
+    }
+  }
+
+  function markVoiceEnd() {
+    if (voiceDuckGuard !== null) {
+      window.clearTimeout(voiceDuckGuard)
+      voiceDuckGuard = null
+    }
+    if (voiceSpeaking) {
+      voiceSpeaking = false
+      notifyParent('ueg:voice-end')
+    }
+  }
+
+  /** 系统 TTS 兜底；浏览器不支持时静默跳过。 */
+  function speakLine(n) {
+    if (!AUDIO_ON || n <= 0 || typeof speechSynthesis === 'undefined') return
+    try {
+      const utterance = new SpeechSynthesisUtterance(VOICE_LINES[n] || '')
+      utterance.lang = VOICE_LANG === 'zh' ? 'zh-CN' : 'en-US'
+      utterance.rate = 0.96
+      utterance.onstart = () => markVoiceStart()
+      utterance.onend = () => markVoiceEnd()
+      utterance.onerror = () => markVoiceEnd()
+      speechSynthesis.cancel()
+      speechSynthesis.speak(utterance)
+    } catch { /* 无 TTS：动画照常推进 */ }
+  }
+
+  /** 第 n 句：优先预加载的随包 WAV，失败自动回落系统 TTS。从不 await，也不打断画面。 */
   function playLine(n) {
-    if (!AUDIO_ON || n <= 0) return
+    if (!AUDIO_ON || n <= 0 || document.hidden) return
+    pendingLine = 0
     if (activeAudio !== null) {
       try { activeAudio.pause() } catch { /* 已经停了 */ }
       activeAudio = null
     }
-    const audio = new Audio(`${VOICE_DIR}voice-${VOICE_VARIANT}-${String(n)}.wav`)
+    if (VOICE_BROKEN.has(n)) {
+      speakLine(n)
+      return
+    }
+    const audio = VOICE_BANK[n] ?? new Audio(`${VOICE_DIR}voice-${VOICE_PREFIX}-${String(n)}.wav`)
+    VOICE_BANK[n] = audio
+    try { audio.currentTime = 0 } catch { /* 尚未加载元数据 */ }
     activeAudio = audio
-    audio.play().then(() => { pendingLine = 0 }).catch(() => {
-      // 还没有用户手势：记下时限，等手势来了再补这一句
-      pendingLine = n
-      pendingUntil = performance.now() + 4000
+    let settled = false
+    const onStop = () => {
+      if (activeAudio === audio) {
+        activeAudio = null
+        markVoiceEnd()
+      }
+    }
+    const fallback = () => {
+      if (settled) return
+      settled = true
+      VOICE_BROKEN.add(n)
+      if (activeAudio === audio) activeAudio = null
+      speakLine(n)
+    }
+    audio.addEventListener('error', fallback, { once: true })
+    audio.addEventListener('ended', onStop, { once: true })
+    audio.play().then(() => {
+      settled = true
+      pendingLine = 0
+      if (activeAudio === audio) markVoiceStart()
+    }).catch((err) => {
+      if (settled) return
+      if (err && err.name === 'NotAllowedError') {
+        pendingLine = n
+        pendingUntil = performance.now() + 2600
+        settled = true
+        return
+      }
+      fallback()
     })
   }
 
   function unlock() {
+    notifyParent('ueg:gesture')
     // 第一个手势也顺便把被挂起的 AudioContext 唤醒
     if (audioCtx !== null && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {})
     if (pendingLine <= 0 || performance.now() > pendingUntil) return
@@ -1310,6 +1397,9 @@ var barsSettleAt = 0
     try { if (burstRaf !== null) cancelAnimationFrame(burstRaf) } catch { /* 没在跑 */ }
     try { if (finaleRaf !== null) cancelAnimationFrame(finaleRaf) } catch { /* 没在跑 */ }
     try { if (activeAudio !== null) activeAudio.pause() } catch { /* 没在播 */ }
+    try { if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel() } catch { /* 无 TTS */ }
+    markVoiceEnd()
+    notifyParent('ueg:skip')
     document.dispatchEvent(new CustomEvent('ueg:done'))
     if (window.parent !== window) {
       try { window.parent.postMessage('ueg:done', '*') } catch { /* 跨域就算了 */ }
@@ -1338,11 +1428,15 @@ var barsSettleAt = 0
     if (document.hidden) {
       try {
         if (activeAudio !== null) activeAudio.pause()
+        if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
       } catch {
         /* 没在播 */
       }
+      markVoiceEnd()
+      notifyParent('ueg:hidden')
       return
     }
+    notifyParent('ueg:visible')
     const ready = document.querySelector('.stage.gate-ready') !== null
     if (!gateOpened && ready) {
       gateOpened = true
@@ -1759,9 +1853,9 @@ settleBars()
     // 所以视觉上地球没有消失，而是从原地开始移动 + 放大。
     document.getElementById('globeLayer').style.opacity = '0'
     startFinale()
-    // 移中(900) → 化字(1500) → 停留(2200) → 粒子散开(1300)，之后才淡出收尾
-    // 第 8 句刻意再晚一点：终幕一开始就念会抢拍，现在等字快成形时才起。
-    window.setTimeout(() => playLine(5), 1000)
+    // 移中(860) → 化字(1450) → 停留(1900) → 粒子散开(1150)，之后才淡出收尾
+    // 第 5 句在 1850ms 起播：第 4 句此时已完整播完，声音刚好贴着 WELCOME BACK 成字定格。
+    window.setTimeout(() => { if (!skipped) playLine(5) }, 1850)
     await wait(FINALE.move + FINALE.form + FINALE.hold + FINALE.scatter)
     // ⑧ 淡出收尾
     if (finaleRaf !== null) {
@@ -1783,6 +1877,7 @@ settleBars()
   const gateButton = document.getElementById('gateButton')
   gateButton.addEventListener('click', (event) => {
     event.stopPropagation()
+    unlock()
     startVoice()
     gateButton.disabled = true
     // 不再显示"已受理 · 等待核验" —— 直接进入第二幕。

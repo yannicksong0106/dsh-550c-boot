@@ -110,10 +110,8 @@ const ENHANCE_CSS = `
 .uav svg{filter:var(--uav-glow)}
 .uav.done svg{filter:var(--uav-done-glow)}
 .uav.writing svg{filter:var(--uav-write-glow)}
-#final{background:var(--bg-panel);border-top-color:var(--amber);border-bottom-color:var(--amber);
-  box-shadow:0 0 80px rgba(var(--glow-rgb),.55),0 0 180px rgba(var(--glow-rgb),.22),inset 0 0 80px rgba(var(--glow-rgb),.08);
-  text-shadow:0 0 14px rgba(var(--glow-rgb),.95),0 0 40px rgba(var(--glow-rgb),.6)}
-#final::before,#final::after{background:var(--amber-b);box-shadow:0 0 20px 4px rgba(var(--glow-rgb),.9)}
+#final{box-shadow:0 0 44px rgba(var(--glow-rgb),.18);text-shadow:0 0 10px rgba(var(--glow-rgb),.32)}
+#final::before{box-shadow:0 0 10px rgba(var(--glow-rgb),.42)}
 
 /* ── 配色方案（可选）────────────────────────────────────────────────────
    Opt-in, chosen in Settings, applied as data-scheme on the overlay host.

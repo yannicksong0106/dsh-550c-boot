@@ -1,6 +1,6 @@
 {
   "name": "dsh-550c-boot",
-  "version": "0.5.6",
+  "version": "0.6.0",
   "description": "550C 开机动画 + 登录授权界面：启动时播放 550C 片头，之后可走一段可交互的访问授权（UEG 联合政府 / 550C 控制终端两套主题），点击或 Enter 推进、Esc 跳过；通用设置里可切换或关闭。",
   "type": "module",
   "main": "./lib/index.js",
@@ -12,11 +12,38 @@
   },
   "files": [
     "lib",
-    "preview",
+    "preview/ueg.html",
+    "preview/assets/jsqr.js",
+    "preview/assets/qrcode-gen.js",
+    "preview/assets/ueg-land.js",
+    "preview/assets/ueg-seal-white.png",
+    "preview/assets/ueg-lockup-white.png",
+    "preview/voice/voice-female-1.wav",
+    "preview/voice/voice-female-2.wav",
+    "preview/voice/voice-female-3.wav",
+    "preview/voice/voice-female-4.wav",
+    "preview/voice/voice-female-5.wav",
+    "preview/voice/voice-male-1.wav",
+    "preview/voice/voice-male-2.wav",
+    "preview/voice/voice-male-3.wav",
+    "preview/voice/voice-male-4.wav",
+    "preview/voice/voice-male-5.wav",
+    "preview/voice/voice-zh-female-1.wav",
+    "preview/voice/voice-zh-female-2.wav",
+    "preview/voice/voice-zh-female-3.wav",
+    "preview/voice/voice-zh-female-4.wav",
+    "preview/voice/voice-zh-female-5.wav",
+    "preview/voice/voice-zh-male-1.wav",
+    "preview/voice/voice-zh-male-2.wav",
+    "preview/voice/voice-zh-male-3.wav",
+    "preview/voice/voice-zh-male-4.wav",
+    "preview/voice/voice-zh-male-5.wav",
     "cordis.patch.yml",
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
+    "CREDITS.md",
+    "THIRD_PARTY_NOTICES.md",
     "LICENSE"
   ],
   "license": "MIT",
@@ -88,7 +115,7 @@
       "recommends": [
         "dsh-550c-skin"
       ],
-      "note": "同一套件的两个插件，可各自独立安装。同时安装时「550C」设置页由本插件提供，皮肤插件只往里加自己的设置行；两者没有任何代码依赖。"
+      "note": "同一套件的两个插件，可各自独立安装。同时安装时「550C」设置页由先加载的一方创建（平等幂等选举），另一方只往子插槽里加自己的设置行；两者没有任何代码依赖。"
     }
   },
   "dshWorkshop": {
@@ -139,10 +166,10 @@
     "extract": "node scripts/extract.mjs",
     "build": "node scripts/extract.mjs && node scripts/build.mjs",
     "check": "node --check lib/client.js && node --check lib/index.js",
-    "test": "node scripts/test-host.mjs && node scripts/check-skin-contract.mjs && node scripts/check-reduced-motion.mjs",
+    "test": "node scripts/test-host.mjs && node --test test/*.test.mjs && node scripts/check-skin-contract.mjs && node scripts/check-reduced-motion.mjs && node scripts/check-release-boundary.mjs",
     "test:harness": "node scripts/harness/build.mjs && node scripts/harness/run.mjs",
     "verify": "npm run build && npm run check && npm test && npm run test:harness",
-    "prepublishOnly": "node scripts/extract.mjs && node scripts/build.mjs && node --check lib/client.js && node --check lib/index.js",
+    "prepublishOnly": "node scripts/extract.mjs && node scripts/build.mjs && node --check lib/client.js && node --check lib/index.js && node scripts/check-release-boundary.mjs",
     "bake:land": "node scripts/bake-land.mjs"
   },
   "dependencies": {}

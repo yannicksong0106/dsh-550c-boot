@@ -29,7 +29,15 @@ const PLUGIN_ID = 'dsh-550c-boot'
 // 又不能早于它去引用 client.js 里的顶层 const。
 // src/state.js 必须排最前：跨插件状态（含「皮肤在不在」的唯一判定）只有这一份，
 // 后面的 panel.js / client.js 都在函数里引用它。
-const PARTS = ['src/state.js', 'src/assets.js', 'src/show.js', 'src/enhance.js', 'src/panel.js', 'src/music.js', 'src/login-css.js', 'src/login-ueg.js', 'src/login-gate.js', 'src/login-themes.js', 'src/login.js', 'src/rows.js', 'src/client.js']
+// Orbit 仍是开发态源码（src/orbit-boot.js），但【绝不】进入发布 bundle：
+// 其官方标识几何与 UI 尚未取得授权。
+// src/page-contract.js 必须排在 panel.js / client.js 之前：页壳、tabs、子 slot 声明与
+// 页面协调协议都在那里（与 dsh-550c-skin 逐字相同的那一份）。
+// src/boot-failsafe.js 必须排在 login-ueg.js / client.js 之前：它是首帧释放的唯一入口
+// （releaseFirstFrame / mountSplashSafely），UEG 守卫与片头挂载都直接调它。
+// src/music-store.js 必须排在 music.js 之前：music.js 的读写接口直接调它的
+// putBgmBlob / getBgmBlob / migrateLegacyBgmLibrary。
+const PARTS = ['src/state.js', 'src/page-contract.js', 'src/boot-failsafe.js', 'src/assets.js', 'src/show.js', 'src/enhance.js', 'src/panel.js', 'src/music-store.js', 'src/music.js', 'src/login-css.js', 'src/login-ueg.js', 'src/login-gate.js', 'src/login-themes.js', 'src/login.js', 'src/rows.js', 'src/client.js']
 
 // 行尾必须先归一化：Windows 检出是 CRLF，空行读出来是 "\r"（长度 1），
 // 会被下面的缩进逻辑当成非空行补上 \t\t；Linux 检出是 LF，空行是 ""（长度 0），不补。

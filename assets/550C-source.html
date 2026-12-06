@@ -84,12 +84,16 @@
   #hud-bot .pct{color:var(--amber);font-weight:400;}
   #dim{position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.15);opacity:0;pointer-events:none;transition:opacity .4s;}
   #dim.show{opacity:1;}
-  .win-popup{position:fixed;z-index:500;min-width:640px;max-width:min(980px,94vw);background:var(--bg-win);border:1px solid var(--amber-d);box-shadow:0 24px 70px rgba(0,0,0,.78),0 0 0 1px rgba(0,0,0,.9),0 0 50px rgba(232,160,32,.1),inset 0 0 24px rgba(232,160,32,.02);opacity:0;transform:scale(.9) translateY(-6px);transition:opacity .22s ease, transform .22s cubic-bezier(.2,1.05,.4,1);overflow:hidden;pointer-events:none;}
-  .win-popup.show{opacity:1;transform:scale(1) translateY(0);pointer-events:auto;}
-  .win-popup.closing{opacity:0;transform:scale(.94) translateY(-4px);}
+  .win-popup{--win-gutter:clamp(8px,2vw,20px);--win-top:clamp(8px,10vh,44px);position:fixed;z-index:500;left:var(--win-gutter);top:var(--win-top);display:flex;flex-direction:column;width:min(700px,calc(100% - 2 * var(--win-gutter)));max-height:calc(100% - var(--win-top) - var(--win-gutter));background:var(--bg-win);border:1px solid var(--amber-d);box-shadow:0 24px 70px rgba(0,0,0,.78),0 0 0 1px rgba(0,0,0,.9),0 0 50px rgba(232,160,32,.1),inset 0 0 24px rgba(232,160,32,.02);opacity:0;transform:translateY(5px) scale(.992);transform-origin:50% 12px;transition:opacity 135ms ease-out,transform 155ms cubic-bezier(.2,.7,.25,1);overflow:hidden;pointer-events:none;}
+  .win-popup[data-pos="tr"]{left:auto;right:var(--win-gutter);transform-origin:90% 12px;}
+  .win-popup[data-pos="br"]{left:auto;right:var(--win-gutter);top:auto;bottom:var(--win-gutter);transform-origin:90% 100%;}
+  .win-popup[data-pos="l"]{--win-y:max(var(--win-top),calc(50vh - 180px));top:var(--win-y);max-height:calc(100% - var(--win-y) - var(--win-gutter));}
+  .win-popup[data-pos="center"]{inset:var(--win-top) var(--win-gutter) var(--win-gutter);height:max-content;margin:auto;}
+  .win-popup.show{opacity:1;transform:none;pointer-events:auto;}
+  .win-popup.closing{transform:translateY(-3px) scale(.996);transition-duration:95ms,110ms;}
   .win-popup.danger{border-color:var(--red);box-shadow:0 24px 70px rgba(0,0,0,.85),0 0 0 1px rgba(0,0,0,.9),0 0 60px rgba(224,80,48,.22),inset 0 0 24px rgba(224,80,48,.03);}
   .win-popup.info{border-color:var(--cyan);box-shadow:0 24px 70px rgba(0,0,0,.78),0 0 0 1px rgba(0,0,0,.9),0 0 50px rgba(79,209,197,.14);}
-  .wp-title{display:flex;align-items:center;gap:8px;padding:8px 14px;background:linear-gradient(180deg,#1a1208,#0e0a06);border-bottom:1px solid var(--amber-d);font-size:12px;letter-spacing:.12em;color:var(--amber);user-select:none;}
+  .wp-title{flex:none;display:flex;align-items:center;gap:8px;padding:8px 14px;background:linear-gradient(180deg,#1a1208,#0e0a06);border-bottom:1px solid var(--amber-d);font-size:12px;letter-spacing:.12em;color:var(--amber);user-select:none;}
   .win-popup.danger .wp-title{background:linear-gradient(180deg,#2a0e08,#150805);border-bottom-color:rgba(224,80,48,.6);color:var(--red-b);}
   .win-popup.info .wp-title{background:linear-gradient(180deg,#08201c,#051210);border-bottom-color:rgba(79,209,197,.5);color:var(--cyan);}
   .wp-title .wp-ico{width:14px;height:14px;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;}
@@ -98,7 +102,7 @@
   .wp-title .wp-btn{width:20px;height:18px;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--text-dim);border:1px solid transparent;cursor:default;transition:all .15s;}
   .wp-title .wp-btn:hover{background:rgba(232,160,32,.15);color:var(--amber-b);border-color:var(--amber-d);}
   .win-popup.danger .wp-btn:hover{background:rgba(224,80,48,.2);color:var(--red-b);border-color:rgba(224,80,48,.5);}
-  .wp-body{padding:18px 22px;font-size:13px;line-height:1.65;color:var(--text);max-height:56vh;overflow:auto;}
+  .wp-body{min-height:0;padding:18px 22px;font-size:13px;line-height:1.65;color:var(--text);max-height:56vh;overflow:auto;overflow-wrap:anywhere;}
   .wp-body::-webkit-scrollbar{width:6px;}
   .wp-body::-webkit-scrollbar-thumb{background:rgba(232,160,32,.25);}
   .wp-row{display:grid;grid-template-columns:auto 1fr;gap:8px 22px;padding:6px 0;font-size:12.5px;font-variant-numeric:tabular-nums;border-bottom:1px dotted rgba(232,160,32,.12);}
@@ -126,7 +130,7 @@
   .win-popup.danger .wp-btn-b:hover{background:rgba(224,80,48,.2);border-color:var(--red);box-shadow:0 0 14px rgba(224,80,48,.4);}
   .win-popup.danger .wp-btn-b.primary{background:linear-gradient(180deg,#3a0e08,#1a0505);border-color:var(--red);color:#ffb090;}
   .win-popup.danger .wp-btn-b.primary:hover{background:rgba(224,80,48,.35);box-shadow:0 0 22px rgba(224,80,48,.6);}
-  .wp-status{display:flex;align-items:center;gap:10px;padding:6px 14px;background:linear-gradient(180deg,#0e0a06,#080604);border-top:1px solid var(--amber-d);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--text-faint);font-variant-numeric:tabular-nums;}
+  .wp-status{flex:none;display:flex;align-items:center;gap:10px;padding:6px 14px;background:linear-gradient(180deg,#0e0a06,#080604);border-top:1px solid var(--amber-d);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--text-faint);font-variant-numeric:tabular-nums;}
   .win-popup.danger .wp-status{border-top-color:rgba(224,80,48,.4);}
   .wp-status .spacer{flex:1;}
   .wp-alert-strip{height:2px;width:100%;background:repeating-linear-gradient(90deg,var(--red) 0 10px, transparent 10px 20px);animation:alertMove 1s linear infinite;}
@@ -137,16 +141,107 @@
   .win-popup.danger .wp-meter .big{color:var(--red-b);text-shadow:0 0 14px rgba(224,80,48,.6);}
   .wp-wave{display:flex;align-items:flex-end;gap:1px;height:44px;padding:4px;background:#040302;border:1px solid var(--text-faint);}
   .wp-wave i{flex:1;background:linear-gradient(180deg,var(--amber),var(--amber-d));height:10%;transition:height .1s linear;}
-  #final{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:800;padding:52px 110px;background:#0a0805;border-top:1px solid var(--amber);border-bottom:1px solid var(--amber);box-shadow:0 0 80px rgba(232,160,32,.55),0 0 180px rgba(232,160,32,.22),inset 0 0 80px rgba(232,160,32,.08);color:var(--amber-b);font-size:clamp(30px,4.4vw,58px);letter-spacing:.26em;text-align:center;text-shadow:0 0 14px rgba(232,160,32,.95),0 0 40px rgba(232,160,32,.6);white-space:nowrap;font-weight:500;clip-path:inset(0 50% 0 50%);opacity:0;transition:clip-path .48s cubic-bezier(.7,0,.2,1), opacity .2s ease;}
-  #final.show{opacity:1;clip-path:inset(0 0 0 0);}
-  #final::before,#final::after{content:"";position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--amber-b);box-shadow:0 0 20px 4px rgba(232,160,32,.9);opacity:0;pointer-events:none;}
-  #final::before{left:50%;}#final::after{right:50%;}
-  #final.show::before{animation:edgeLeft .48s cubic-bezier(.7,0,.2,1) forwards;}
-  #final.show::after{animation:edgeRight .48s cubic-bezier(.7,0,.2,1) forwards;}
-  @keyframes edgeLeft{0%{left:50%;opacity:1;}90%{left:0;opacity:1;}100%{left:0;opacity:0;}}
-  @keyframes edgeRight{0%{right:50%;opacity:1;}90%{right:0;opacity:1;}100%{right:0;opacity:0;}}
+  #app.handoff{opacity:.23;transition:opacity .52s ease;}
+#final{position:fixed;left:50%;top:50%;transform:translate(-50%,calc(-50% + 7px));z-index:800;width:max-content;max-width:calc(100% - 28px);padding:clamp(18px,5vh,48px) clamp(14px,5vw,84px);background:var(--bg-panel);border-block:1px solid var(--amber);color:var(--amber-b);font-size:48px;line-height:1.15;text-align:center;text-wrap:balance;font-weight:500;opacity:0;pointer-events:none;transition:transform .52s cubic-bezier(.2,.7,.2,1),opacity .44s ease;}
+  #final.show{transform:translate(-50%,-50%);opacity:1;}
+  #final::before{content:"";position:absolute;inset:-1px 0 auto;height:2px;background:var(--amber-b);transform:scaleX(0);opacity:0;}
+  #final.show::before{animation:final-signal .62s cubic-bezier(.2,.7,.2,1) both;}
+  @keyframes final-signal{0%{transform:scaleX(0);opacity:1;}75%{opacity:.65;}100%{transform:scaleX(1);opacity:0;}}
+  @media(max-width:700px){#final{font-size:32px;}}
+  @media(max-width:430px){#final{font-size:24px;}}
   #hint{position:fixed;left:0;right:0;bottom:8px;z-index:700;text-align:center;font-size:10px;letter-spacing:.25em;color:var(--text-faint);opacity:0;transition:opacity .6s;pointer-events:none;text-transform:uppercase;}
   #hint.show{opacity:.7;}
+/* Once writing starts, the swarm is the primary display; logs remain visible below it. */
+#workspace.rewrite-out{animation:rewrite-undock var(--rewrite-out-ms) ease-out both}
+@keyframes rewrite-undock{from{opacity:1}to{opacity:.45}}
+@keyframes rewrite-dock{from{opacity:var(--rewrite-from,.45);transform:translateY(3px)}to{opacity:1;transform:none}}
+#workspace.rewriting{grid-template-columns:minmax(156px,1fr) minmax(0,1.65fr) minmax(0,1fr);grid-template-rows:minmax(0,1.25fr) minmax(0,1fr);grid-template-areas:"tele node node" "tele main code";animation:rewrite-dock 155ms cubic-bezier(.2,.7,.25,1) both}
+.rewriting #teleBody{display:none}
+.rewriting #w-node{border-color:var(--amber);}
+@keyframes override-in{from{opacity:0}to{opacity:1}}
+#override-board{padding:clamp(9px,1.4vw,24px);font-variant-numeric:tabular-nums}
+#override-board h2{font-size:18px;line-height:1.2;color:var(--amber-b);margin:7px 0 15px}
+.ov-kicker,.ov-focus span{font-size:10px;color:var(--text-dim)}
+.ov-meter{display:flex;align-items:baseline;gap:8px;color:var(--text);font-size:10px}
+.ov-meter strong{font-size:36px;line-height:1;color:var(--amber-b)}
+.ov-track{height:4px;margin:10px 0 16px;background:var(--phos-off,rgba(232,160,32,.18))}
+.ov-track i{display:block;height:100%;background:var(--amber-b);transform:scaleX(0);transform-origin:left;transition:transform 100ms ease-out}
+.ov-focus{display:grid;gap:2px;padding:7px 0 7px 8px;border-left:2px solid currentColor;margin-bottom:18px;color:var(--amber-b);overflow-wrap:anywhere;transition:color .16s}
+[data-state="fault"] .ov-focus{color:var(--red-b)}
+[data-state="retry"] .ov-focus{color:var(--amber-b)}
+.ov-focus b{min-block-size:2lh}
+.ov-events{list-style:none;display:grid;gap:6px;margin-top:7px}
+.ov-events li{min-width:0;display:grid;gap:2px;padding:6px 8px;border-left:1px solid currentColor;background:var(--bg-win);color:var(--red-b);font-size:10px;overflow-wrap:anywhere;animation:override-in .22s ease-out both;transition:color .18s}
+.ov-events li b{font-weight:600;color:var(--text)}
+.ov-events .recovered,.complete .ov-meter strong,.complete .ov-focus{color:var(--green)}
+.complete .ov-track i{background:var(--green)}
+.rewriting #nodeGrid{grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:minmax(26px,1fr);height:100%;max-height:300px;gap:4px;padding:0}
+.rewriting .uav{align-items:center;justify-content:center;gap:1px;min-width:0;padding:2px 1px;border:1px solid var(--phos-off,rgba(232,160,32,.18));background:var(--bg-win);transition:background-color .18s,border-color .18s}
+.rewriting .uav svg{display:block;width:24px;height:24px;filter:none}
+.rewriting .uav :is(.sig,.ver){display:none}
+.rewriting .uav .id{font-size:11px;color:var(--text)}
+.rewriting .uav .st{line-height:1.05;color:var(--text-dim);font-size:8px}
+.rewriting .uav.writing{border-color:var(--amber-b);background:color-mix(in srgb,var(--amber) 18%,var(--bg-win))}
+.rewriting .uav.writing .st{color:var(--amber-b)}
+.rewriting .uav.fault{border-color:var(--red-b);background:color-mix(in srgb,var(--red-b) 16%,var(--bg-win))}
+.rewriting .uav.fault .st{color:var(--red-b)}
+.rewriting .uav.done .st{color:var(--green)}
+.rewriting .uav.recovered{border-color:var(--green)}
+@media(max-width:720px){
+  #workspace.rewriting{grid-template-columns:minmax(108px,.43fr) minmax(0,1fr);grid-template-areas:"tele node" "tele main"}
+  .rewriting #w-code{display:none}
+}
+@media(max-width:900px),(max-height:580px){
+  #workspace.rewriting{grid-template-rows:minmax(0,1.75fr) minmax(0,1fr)}
+  .rewriting #nodeGrid{gap:3px}
+  .rewriting .uav svg{width:15px;height:15px}
+  .rewriting .uav .id{font-size:9px;line-height:1.1}
+  .rewriting .uav .st{font-size:7px}
+  #override-board h2{margin-bottom:9px}
+  .ov-track{margin:7px 0 9px}
+  .ov-focus{margin-bottom:10px}
+}
+@media(max-width:590px){
+  .rewriting #nodeGrid{grid-template-columns:repeat(8,minmax(0,1fr))}
+  .rewriting #w-node .w-head .tag,.rewriting .uav svg{display:none}
+  #override-board h2{font-size:13px}
+  .ov-meter strong{font-size:28px}
+}
+@media(max-width:375px){
+  .rewriting #nodeGrid{grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@media(max-height:440px){
+  #workspace.rewriting{grid-template-columns:minmax(108px,.44fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);grid-template-areas:"tele node"}
+  .rewriting :is(#w-code,#w-main){display:none}
+  .rewriting #w-node .w-body{padding:3px 4px}
+  .rewriting #nodeGrid{grid-auto-rows:minmax(18px,1fr);gap:2px}
+  .rewriting .uav svg{display:none}
+  .rewriting .uav{padding:0;gap:0}
+  #override-board{padding:4px 5px;line-height:1.15}
+  #override-board > .ov-kicker:first-child{display:none}
+  #override-board h2{font-size:12px;margin:0 0 4px}
+  .ov-meter strong{font-size:20px}
+  .ov-track{height:2px;margin:3px 0}
+  .ov-focus{padding:0 0 0 4px;margin-bottom:3px;gap:0}
+  .ov-focus span{display:none}
+  .ov-focus b{font-size:10px;min-block-size:1lh}
+  .ov-events{gap:2px;margin-top:2px}
+  .ov-events li{padding:2px 4px;gap:0;font-size:9px}
+}
+@media(max-width:720px){
+  #hud-top,#hud-bot{gap:6px;letter-spacing:0;white-space:nowrap;overflow:hidden}
+  #hud-bot .prog{flex:1 1 0;min-width:22px}
+  #hud-bot .item:nth-last-child(-n+2),#hud-top .sep{display:none}
+}
+@media(max-width:440px){
+  #hud-top .item:has(#h-session),#hud-bot .item:nth-last-child(3),#hud-bot .item:nth-child(4){display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  #workspace.rewriting,#workspace.rewrite-out,.ov-events li,#final.show::before,.wp-alert-strip{animation:none}
+  .win-popup,.win-popup.show,.win-popup.closing{transform:none;transition:opacity 65ms linear}
+  #final,#final.show{transform:translate(-50%,-50%);transition:opacity .2s ease}
+  .ov-track i,.rewriting .uav{transition:none}
+}
 </style>
 </head>
 <body>
@@ -303,10 +398,10 @@ async function bootUp(){
   const totalMs = playBoot();
   await sleep(totalMs + 300);
   const boot = $("#boot");
+  $("#app").classList.add("visible");
   boot.classList.add("fade");
   await sleep(600);
   if (boot.parentNode) boot.parentNode.removeChild(boot);
-  $("#app").classList.add("visible");
   launched = true;
   run();
 }
@@ -467,8 +562,8 @@ function openWindow(opt){
     const el = document.createElement("div");
     el.className = "win-popup " + (opt.kind || "");
     zCounter++;
-    const pos = computePosition(opt.pos, opt.widthHint || 700);
-    el.style.left = pos.x + "px"; el.style.top = pos.y + "px"; el.style.zIndex = zCounter;
+    el.dataset.pos = opt.pos || "tl";
+    el.style.zIndex = zCounter;
     const title = document.createElement("div");
     title.className = "wp-title";
     title.innerHTML = `<span class="wp-ico">${opt.icon||"▣"}</span><span class="wp-name">${opt.name||"WINDOW"}</span><span class="wp-controls"><span class="wp-btn" data-act="min">─</span><span class="wp-btn" data-act="max">□</span><span class="wp-btn" data-act="close">✕</span></span>`;
@@ -482,7 +577,9 @@ function openWindow(opt){
     const clockEl = status.querySelector(".wp-clock");
     const clockTimer = setInterval(() => { if (clockEl) clockEl.textContent = nowStr(); }, 1000);
     title.querySelector('[data-act="close"]').addEventListener("click", () => closeSelf());
-    requestAnimationFrame(() => el.classList.add("show"));
+    // Commit the hidden style before switching targets, even on the first frame.
+    void el.offsetWidth;
+    el.classList.add("show");
     if (typeof opt.onMount === "function") opt.onMount(el, body, status);
     let closed = false;
     function closeSelf(){
@@ -494,31 +591,12 @@ function openWindow(opt){
         const i = activeWindows.indexOf(el);
         if (i >= 0) activeWindows.splice(i, 1);
         resolve();
-      }, 200);
+      }, 125);
     }
     if (!opt.sticky && opt.duration != null) setTimeout(closeSelf, opt.duration);
     el._close = closeSelf;
   });
 }
-function computePosition(pos, width){
-  const W = innerWidth, H = innerHeight;
-  const margin = 20, topbarH = 44, botbarH = 44;
-  let x, y;
-  if (pos && typeof pos === "object"){ x = pos.x; y = pos.y; }
-  else if (pos === "center"){ x = W/2 - width/2; y = H/2 - 140; }
-  else if (pos === "tr"){ x = W - width - margin; y = topbarH; }
-  else if (pos === "tl"){ x = margin; y = topbarH; }
-  else if (pos === "br"){ x = W - width - margin; y = H - botbarH - 320; }
-  else if (pos === "l"){ x = margin + randOffset(20); y = H/2 - 180 + randOffset(50); }
-  else {
-    x = margin + Math.random() * Math.max(0, W - width - margin*2);
-    y = topbarH + Math.random() * Math.max(0, H - topbarH - botbarH - 340);
-  }
-  x = Math.max(margin, Math.min(W - width - margin, x));
-  y = Math.max(topbarH, Math.min(H - botbarH - 180, y));
-  return { x, y };
-}
-function randOffset(m){ return Math.round((Math.random() - .5) * m); }
 function nowStr(){
   const d = new Date();
   return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")+":"+String(d.getSeconds()).padStart(2,"0");
@@ -642,70 +720,76 @@ async function phaseIsolate(){
 }
 
 async function phaseRewrite(){
+  activeWindows.forEach(win => win._close?.());
+  const workspace = $("#workspace");
+  const exitMs = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 85;
+  if (exitMs){
+    workspace.style.setProperty("--rewrite-out-ms", `${exitMs}ms`);
+    workspace.classList.add("rewrite-out");
+    await sleep(exitMs);
+    // Match the rendered fade even if the timer gets ahead of the frame clock.
+    workspace.style.setProperty("--rewrite-from", getComputedStyle(workspace).opacity);
+  }
   $("#b-stage").textContent = "REWRITE";
   buildNodes();
-  setCodeSpeed(20);
-  openWindow({
-    name:"OVERRIDE CONTROLLER", icon:"◆", kind:"normal",
-    pos:{x:Math.round(innerWidth*.05), y:Math.round(innerHeight*.14)},
-    sticky:true, status:"REWRITING · 47 NODES",
-    content:`${kvRows([["TARGET","UAV-BS-07"],["NODES","47","warn"],["STRATEGY","FULL ERASE + WRITE"],["ROLLBACK","SLOT_A / SLOT_B"],["AUTH","550C-ROOT","ok"]])}<div class="wp-div"></div><div class="wp-meter"><span class="big" id="ctrCount">00</span><span class="unit">/ 47 NODES</span></div><div class="wp-prog"><div class="f" id="ctrBar"></div></div>`,
-    onMount: (el, body) => {
-      el._updateCounter = (n) => {
-        const c = body.querySelector("#ctrCount"); const b = body.querySelector("#ctrBar");
-        if (c) c.textContent = String(n).padStart(2, "0");
-        if (b) b.style.width = (n/47*100) + "%";
-      };
-    }
-  });
-  await type("[550C] 开始逐节点覆写。", "sys");
-  mainLine("");
-  let anomaly07 = false, anomaly23 = false;
+  setCodeSpeed(25);
+  const faults = new Map([
+    [6, {slot:"SLOT_A", cause:"WATCHDOG SPOOF", log:"检测到恶意喂狗，重置看门狗。"}],
+    [22, {slot:"SLOT_B", cause:"CERT VERIFY FAIL", log:"证书完整性校验失败，重新注入 550C 根证书。"}],
+  ]);
+  const board = document.createElement("div");
+  board.id = "override-board";
+  board.className = "w-body";
+  board.innerHTML = `<p class="ov-kicker">UAV-BS-07 / FLIGHT CONTROL</p><h2>SWARM OVERRIDE</h2>
+    <div class="ov-meter"><strong>00</strong><span>/ ${NODE_COUNT} ONLINE</span></div>
+    <div class="ov-track"><i></i></div>
+    <div class="ov-focus"><span>ACTIVE TRANSACTION</span><b>STANDBY</b></div>
+    <p class="ov-kicker">RECOVERY LOG</p><ol class="ov-events"></ol>`;
+  $("#w-tele").appendChild(board);
+  workspace.classList.remove("rewrite-out");
+  workspace.classList.add("rewriting");
+  const count = board.querySelector("strong");
+  const track = board.querySelector(".ov-track i");
+  const focus = board.querySelector(".ov-focus b");
+  const events = board.querySelector(".ov-events");
+  setProgress(0, `00 / ${NODE_COUNT}`);
+  mainLine("[550C] 开始逐节点覆写。", "sys");
+  await sleep(140 - exitMs);
   for (let i = 0; i < NODE_COUNT; i++){
     const id = String(i + 1).padStart(2, "0");
+    const fault = faults.get(i);
+    focus.textContent = `U${id} · WRITE`;
     setIcon(i, "writing", "WRITE", "#ffc043");
-    setProgress(((i + 0.3) / NODE_COUNT) * 100, `${id} / ${NODE_COUNT}`);
-    const cw = activeWindows.find(w => w.querySelector(".wp-name")?.textContent === "OVERRIDE CONTROLLER");
-    if (cw && cw._updateCounter) cw._updateCounter(i + 1);
-    await sleep(8);
-    if (i === 6 && !anomaly07){
-      anomaly07 = true;
-      setIcon(i, "writing", "RESIST", "#e05030");
-      await type("[WARN] 节点 07 反抗，检测到恶意喂狗。", "warn");
-      openWindow({
-        name:"ANOMALY · UAV-07", icon:"⚠", kind:"danger",
-        pos:{x:innerWidth-720, y:140}, duration:1400, status:"HANDLER ACTIVE",
-        content:`${kvRows([["NODE","UAV-07","bad"],["FAULT","WATCHDOG SPOOFING","bad"],["VECTOR","ILLEGAL FEED","bad"],["ACTION","ROLLBACK · SLOT_A","warn"]])}<div class="wp-div"></div>${miniLog([{t:"[14:22:07] wdg: illegal feed detected",c:"warn"},{t:"[14:22:07] wdg: owner mismatch (expected=550C)",c:"bad"},{t:"[14:22:07] inject: force reset",c:"hl"},{t:"[14:22:08] rollback -> SLOT_A"}])}<div class="wp-note">检测到恶意喂狗。已强制回滚至 SLOT_A 并重新覆写。</div>`
-      });
-      await type("[550C] 重置看门狗，强制回滚至 SLOT_A，重新覆写。", "sys");
-      await sleep(80);
+    await sleep(40);
+    if (fault){
+      const row = document.createElement("li");
+      row.innerHTML = `<b>U${id} · ${fault.slot}</b><span>${fault.cause}</span>`;
+      events.appendChild(row);
+      const status = row.querySelector("span");
+      board.dataset.state = "fault";
+      setIcon(i, "fault", "FAULT", "#ff7050");
+      focus.textContent = `U${id} · ${fault.cause}`;
+      mainLine(`[WARN] 节点 ${id}：${fault.log}`, "warn");
+      await sleep(380);
+      board.dataset.state = "retry";
+      setIcon(i, "writing", "RETRY", "#ffc043");
+      focus.textContent = `U${id} · ROLLBACK ${fault.slot}`;
+      status.textContent = "ROLLBACK IN PROGRESS";
+      await sleep(250);
+      status.textContent = `RECOVERED · ${fault.cause}`;
+      row.classList.add("recovered");
+      delete board.dataset.state;
     }
-    if (i === 22 && !anomaly23){
-      anomaly23 = true;
-      setIcon(i, "writing", "CERT FAIL", "#e05030");
-      await type("[WARN] 节点 23 证书校验失败 (NIA2 完整性校验不通过)。", "warn");
-      openWindow({
-        name:"ANOMALY · UAV-23", icon:"⚠", kind:"danger",
-        pos:{x:30, y:innerHeight-420}, duration:1400, status:"HANDLER ACTIVE",
-        content:`${kvRows([["NODE","UAV-23","bad"],["FAULT","CERT VERIFY FAIL","bad"],["CHECK","NIA2 · CMAC","bad"],["ACTION","ROLLBACK · SLOT_B","warn"]])}<div class="wp-div"></div>${miniLog([{t:"[14:22:12] cert: verify sign fail",c:"bad"},{t:"[14:22:12] cert: expected CMAC = 0x3fa8..",c:"warn"},{t:"[14:22:12] cert: got CMAC = 0x91c2..",c:"bad"},{t:"[14:22:12] rollback -> SLOT_B",c:"hl"}])}<div class="wp-note">证书校验失败。已回滚出厂安全固件至 SLOT_B 并重新注入 550C 根证书。</div>`
-      });
-      await type("[550C] 回滚出厂安全固件至 SLOT_B，重新注入 550C 根证书。", "sys");
-      await sleep(80);
-    }
-    setIcon(i, "done", "ONLINE", "#b8c840");
+    setIcon(i, fault ? "done recovered" : "done", fault ? "RCVR" : "ONLINE", "#b8c840");
+    count.textContent = id;
+    track.style.transform = `scaleX(${(i + 1) / NODE_COUNT})`;
     setProgress(((i + 1) / NODE_COUNT) * 100, `${id} / ${NODE_COUNT}`);
-    if ((i + 1) % 12 === 0) await type(`[550C] 已完成 ${i + 1} / ${NODE_COUNT} 节点覆写。`, "ok", 1);
-    await sleep(10);
+    if ((i + 1) % 12 === 0) mainLine(`[550C] 已完成 ${i + 1} / ${NODE_COUNT} 节点覆写。`, "ok");
   }
-  mainLine("");
-  await type("[550C] 全部节点覆写完成。", "ok");
-  await sleep(50);
-  const cw = activeWindows.find(w => w.querySelector(".wp-name")?.textContent === "OVERRIDE CONTROLLER");
-  if (cw && cw._close) cw._close();
-  openWindow({
-    name:"OVERRIDE SUMMARY", icon:"✓", kind:"normal", pos:"center", duration:1500, status:"COMPLETE",
-    content:`<div class="wp-meter"><span class="big">47</span><span class="unit">/ 47 NODES SUCCESS</span></div><div class="wp-div"></div>${kvRows([["TOTAL","47","ok"],["SUCCESS","47","ok"],["ROLLBACK","2","warn"],["ELAPSED","T-00:01:28"]])}<div class="wp-note">所有节点固件覆写完成，已切换至 550C 安全飞控。</div><div class="wp-btns"><button class="wp-btn-b">VIEW LOG</button><button class="wp-btn-b primary">PROCEED</button></div>`
-  });
+  focus.textContent = "ALL NODES ONLINE";
+  board.classList.add("complete");
+  mainLine("[550C] 全部节点覆写完成。", "ok");
+  await sleep(270);
 }
 
 async function phaseVerify(){
@@ -756,12 +840,11 @@ async function phaseFinish(){
   $("#h-up").classList.remove("warn"); $("#h-up").classList.add("ok");
   $("#b-net").textContent = "550C";
   await type("[550C] 系统标识更新。", "sys", 4);
-  await sleep(80);
-  for (let i = 3; i >= 0; i--){ mainLine(`[T-00:00:0${i}]`, "t"); await sleep(160); }
+  for (let i = 3; i >= 0; i--){ mainLine(`[T-00:00:0${i}]`, "t"); await sleep(110); }
   activeWindows.forEach(w => { if (w._close) w._close(); });
-  await sleep(200);
+  $("#app").classList.add("handoff");
   $("#final").classList.add("show");
-  await sleep(900);
+  await sleep(950);
   $("#hint").classList.add("show");
 }
 

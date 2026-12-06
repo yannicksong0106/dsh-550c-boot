@@ -40,7 +40,7 @@
       for (var i = 0; i < node.length; i += 1) buttonsOf(node[i], out)
       return out
     }
-    if (node.type === 'button') out.push({ label: textOf(node), onClick: node.props.onClick })
+    if (node.type === 'button') out.push({ label: textOf(node), onClick: node.props.onClick, pressed: node.props['aria-pressed'] })
     buttonsOf(node.children, out)
     return out
   }
@@ -119,7 +119,7 @@
         },
       }
       // 模拟"皮肤已安装"：皮肤宿主半边在 index-inject 阶段就是这么写的。
-      // 用它可以验证 boot 是否仍然声明 550C 页 —— 皮肤自己【不】声明页面。
+      // 用它可以验证 boot 仍然声明 550C 页 —— 页面由协调器选举，boot 只是 claimant 之一。
       if (options.skin === true) window.__dsh550cSkinVersion = '9.9.9'
       try {
         options.exports.apply(ctx)
@@ -169,13 +169,38 @@
       var mode = renderer(rows['boot-550c'])
       report.mode = describe(mode.draw())
       delete report.mode._checkButton
+      if (options.playback) {
+        var button = function (label) { return buttonsOf(mode.draw()).find(function (b) { return b.label === label }) }
+        button('简易').onClick()
+        report.mode = describe(mode.draw())
+        delete report.mode._checkButton
+        report.simplePressed = button('简易').pressed
+        button('预览').onClick()
+        var host = document.querySelector('.dsh550c-host')
+        report.classicLogoMounted = !!host?.shadowRoot.querySelector('#boot #logo')
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+        window.setTimeout(function () {
+          report.previewRemoved = !!host && !host.isConnected
+          options.done(report)
+        }, 750)
+        return
+      }
+      var speed = renderer(rows['boot-550c-speed'])
+      report.speed = describe(speed.draw())
+      delete report.speed._checkButton
       var scheme = renderer(rows['boot-550c-scheme'])
       report.scheme = describe(scheme.draw())
       delete report.scheme._checkButton
 
+      // Orbit 已从发布 bundle 隔离：不得存在可渲染的轨道设置行。
+      report.orbitIsolated = !Object.prototype.hasOwnProperty.call(rows, 'boot-550c-orbit')
+
       var login = renderer(rows['boot-550c-login'])
       report.login = describe(login.draw())
       delete report.login._checkButton
+      var uegMusic = renderer(rows['boot-550c-ueg-music'])
+      report.uegMusic = describe(uegMusic.draw())
+      delete report.uegMusic._checkButton
       // 开机音乐是一整块组件（曲库列表要纵向空间），所以它不像别的行那样
       // 只有一段标题加一行按钮：开关、导入按钮、音量与淡出滑杆、曲库都在同一块里。
       var music = renderer(rows['boot-550c-music'])

@@ -3,7 +3,7 @@
  *
  * 两块东西：
  *
- *   曲库   把用户自己的音频文件原样存进 localStorage（不转码、不裁剪、不降采样），
+ *   曲库   把用户自己的音频文件原样存进 IndexedDB（Blob，不转码、不裁剪、不降采样），
  *          设置页里可以试听、改名、删除、选一首作为开机曲目。
  *   配乐   550C 片头播放时同时放这首曲子。片头先结束就渐弱淡出，
  *          曲子先结束就短促地淡一下再停 —— 谁先到谁触发，两边都不硬切。
@@ -11,45 +11,54 @@
  * 为什么原样存字节：转码要引依赖（这个仓库刻意零依赖），降采样会丢音质。
  * 存不下就明确拒绝，是这里唯一诚实的做法。
  *
- * 容量是硬约束，而且比看上去紧：实测 Chrome 的 localStorage 配额是
- * 5,177,344 个字符（QuotaExceededError 出现在第 79 个 64KB 块），也就是 9.88MiB
- * 的 UTF-16 —— 配额是按【字符】算的，一个字符占两个字节。
- * 曲库里存的是 base64 字符串，3 个原始字节编成 4 个字符，落到存储里是 8 个字节，
- * 所以真实膨胀是 8/3 字节/原始字节，不是想当然的 4/3。
- * 曲库上限因此取 3.6MB：放大后约 4.8M 个字符（9.6MB 的 UTF-16），
- * 给 DSH 自己和同源的其它插件留 300K 出头。
- * （早先按 4/3 取过 6MB —— 那要 8M 字符 = 16MB UTF-16，早就越过配额了，
- *  结果是浏览器先抛 QuotaExceededError，"曲库已满，请先删除一首"永远轮不到说。）
- * 单曲上限 = 曲库上限：一首就占满，曲库只用来放开机音乐，这是有意的。
- * 15 秒 44.1k 立体声 WAV 是 2.65MB，3.6MB 覆盖所有格式的推荐时长。
+ * 【为什么是 IndexedDB，不是 localStorage】
  *
- * 只配 550C 片头，不配 UEG 登录界面 —— UEG 自带男声配音，两个一起响会撞。
+ * 旧方案把音频 base64 之后塞进 localStorage，三条硬代价：
+ *   · 膨胀 8/3 倍（3 原始字节 → 4 字符，每个字符在存储里占 2 字节）
+ *   · 和 DSH 自己、同源的其它插件抢同一个 5M 字符配额
+ *   · 用户被迫「提前裁剪到 19 秒」才存得下
+ *
+ * 换成 IndexedDB 直接存 Blob 后这三条都消失了，所以这里【不再需要裁剪】：
+ * 曲子按片头时长自动淡出截断（scheduleBootFade），原始文件一个字节都不改。
+ * 存储层在 src/music-store.js，含一次性 localStorage 迁移。
+ *
+ * 曲库上限因此从 3.6MB 放宽到 200MB —— 仍然留一个硬上限，
+ * 因为「无限」会让用户导入一个 2GB 的 WAV 然后再也删不掉（配额是按源计的）。
+ *
+ * 只配 550C 片头，不配 UEG 登录界面 —— UEG 自带配音，两个一起响会撞。
  *
  * 注意：本文件会被 build.mjs 拼进一个模板字符串里，
  * 所以【绝对不能出现反引号或美元加大括号】。
  */
 
-/* 存储键：索引、音频字节、当前曲目、开关、音量、淡出时长。 */
+/* 存储键：索引、当前曲目、开关、音量、淡出时长。
+   音频二进制不再走 localStorage（旧键 dsh-550c-boot:bgm:data:<id> 只在迁移时读）。 */
 const BGM_INDEX_KEY = 'dsh-550c-boot:bgm:index'
-const BGM_DATA_KEY = 'dsh-550c-boot:bgm:data:'
 const BGM_CURRENT_KEY = 'dsh-550c-boot:bgm:current'
 const BGM_ENABLED_KEY = 'dsh-550c-boot:bgm:enabled'
 const BGM_VOLUME_KEY = 'dsh-550c-boot:bgm:volume'
 const BGM_FADE_KEY = 'dsh-550c-boot:bgm:fade'
+/* UEG 背景音乐：复用同一个 IndexedDB 曲库，但拥有独立开关 / 选曲 / 音量 / 淡出 / 语音闪避。 */
+const UEG_BGM_ENABLED_KEY = 'dsh-550c-boot:ueg-bgm:enabled'
+const UEG_BGM_CURRENT_KEY = 'dsh-550c-boot:ueg-bgm:current'
+const UEG_BGM_VOLUME_KEY = 'dsh-550c-boot:ueg-bgm:volume'
+const UEG_BGM_FADE_KEY = 'dsh-550c-boot:ueg-bgm:fade'
+const UEG_BGM_DUCK_KEY = 'dsh-550c-boot:ueg-bgm:duck'
+const UEG_BGM_DEFAULT_VOLUME = 0.45
+const UEG_BGM_DUCK_FACTOR = 0.25
+const UEG_BGM_DUCK_DOWN_MS = 160
+const UEG_BGM_DUCK_UP_MS = 380
+const UEG_BGM_DUCK_RELEASE_DELAY_MS = 120
+const UEG_BGM_FADE_IN_MS = 320
 
 /**
- * 曲库容量上限（原始字节，base64 之前）：3.6 MB。
+ * 曲库容量上限（原始字节）：200 MB。
  *
- * 这个数是反推出来的，不是拍的：
- *   · 实测 Chrome 的 localStorage 配额是 5,177,344 个字符（9.88 MiB 的 UTF-16，
- *     QuotaExceededError 出现在第 79 个 64KB 块）
- *   · 存的是 base64 字符串，3 个原始字节编成 4 个字符、落库占 8 个字节（8/3 膨胀）
- *   · 3.6MB 原始音频约 4.8M 个字符，给 DSH 自己和同源插件留 300K 出头
- *   · 再往上会先撞 QuotaExceededError，"曲库已满，请先删除一首"根本轮不到说
- *
- * 单曲与曲库同限（见下）——容量只有一个事实来源，别再各写一个 3686*1024。
+ * 旧值 3.6MB 是从 localStorage 配额反推的（见文件头），IndexedDB 之后这个约束不存在了。
+ * 仍然留一个数：单曲和曲库同限，但用户导入一个远超片头长度的文件时我们要能拒绝，
+ * 而不是把一个 2GB 的 WAV 默默塞进磁盘。
  */
-const BGM_CAP_BYTES = 3686 * 1024
+const BGM_CAP_BYTES = 200 * 1024 * 1024
 /** 单曲上限 = 曲库上限：一首就占满。别名保留，外部/测试可能引用旧名。 */
 const BGM_SINGLE_MAX_BYTES = BGM_CAP_BYTES
 /** 曲库总上限。别名保留，同上。 */
@@ -269,17 +278,108 @@ function writeBgmFade(value) {
   }
 }
 
-/** Uint8Array → base64。btoa 只吃 latin1，所以先转成二进制字符串。 */
-function bytesToBase64(bytes) {
-  let binary = ''
-  const step = 0x8000
-  for (let i = 0; i < bytes.length; i += step) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step))
+/* ── UEG 背景音乐偏好读写 ───────────────────────────────────────────────── */
+
+function readUegBgmEnabled() {
+  try {
+    return window.localStorage.getItem(UEG_BGM_ENABLED_KEY) === '1'
+  } catch (error) {
+    return false
   }
-  return window.btoa(binary)
 }
 
-/** base64 → Uint8Array。 */
+function writeUegBgmEnabled(on) {
+  try {
+    window.localStorage.setItem(UEG_BGM_ENABLED_KEY, on ? '1' : '0')
+  } catch (error) {
+    /* private mode */
+  }
+}
+
+function readUegBgmCurrent() {
+  try {
+    const raw = window.localStorage.getItem(UEG_BGM_CURRENT_KEY)
+    if (raw !== null && raw !== '') return raw
+  } catch (error) {
+    /* fallback below */
+  }
+  const fallback = readBgmCurrent()
+  if (fallback !== '') return fallback
+  const first = readBgmIndex()[0]
+  return first ? first.id : ''
+}
+
+function writeUegBgmCurrent(id) {
+  try {
+    window.localStorage.setItem(UEG_BGM_CURRENT_KEY, id)
+  } catch (error) {
+    /* private mode */
+  }
+}
+
+function readUegBgmVolume() {
+  try {
+    const raw = window.localStorage.getItem(UEG_BGM_VOLUME_KEY)
+    if (raw === null || raw === '') return UEG_BGM_DEFAULT_VOLUME
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return UEG_BGM_DEFAULT_VOLUME
+    return Math.min(1, Math.max(0, value))
+  } catch (error) {
+    return UEG_BGM_DEFAULT_VOLUME
+  }
+}
+
+function writeUegBgmVolume(value) {
+  try {
+    window.localStorage.setItem(UEG_BGM_VOLUME_KEY, String(value))
+  } catch (error) {
+    /* private mode */
+  }
+}
+
+function readUegBgmFade() {
+  try {
+    const raw = window.localStorage.getItem(UEG_BGM_FADE_KEY)
+    if (raw === null || raw === '') return BGM_DEFAULT_FADE_MS
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return BGM_DEFAULT_FADE_MS
+    const ms = value > 0 && value <= 10 ? value * 1000 : value
+    if (ms <= 0) return BGM_DEFAULT_FADE_MS
+    return Math.min(BGM_FADE_MAX_MS, Math.max(BGM_FADE_MIN_MS, ms))
+  } catch (error) {
+    return BGM_DEFAULT_FADE_MS
+  }
+}
+
+function writeUegBgmFade(value) {
+  try {
+    const raw = Number(value)
+    const ms = Number.isFinite(raw) && raw > 0 && raw <= 10 ? raw * 1000 : raw
+    const safe = Math.min(BGM_FADE_MAX_MS, Math.max(BGM_FADE_MIN_MS, Number.isFinite(ms) ? ms : BGM_DEFAULT_FADE_MS))
+    window.localStorage.setItem(UEG_BGM_FADE_KEY, String(safe))
+  } catch (error) {
+    console.error('[dsh-550c-boot] UEG 淡出时长写入失败', error)
+  }
+}
+
+/** 语音闪避开关：'on' = UEG 人声播报时自动压低背景音乐至 25%；'off' = 保持原音量。 */
+function readUegBgmDuck() {
+  try {
+    return window.localStorage.getItem(UEG_BGM_DUCK_KEY) === 'off' ? 'off' : 'on'
+  } catch (error) {
+    return 'on'
+  }
+}
+
+function writeUegBgmDuck(value) {
+  try {
+    window.localStorage.setItem(UEG_BGM_DUCK_KEY, value === 'off' ? 'off' : 'on')
+  } catch (error) {
+    /* private mode */
+  }
+}
+
+/** base64 → Uint8Array。只在迁移老曲库时用。 */
 function base64ToBytes(text) {
   const binary = window.atob(text)
   const bytes = new Uint8Array(binary.length)
@@ -287,16 +387,53 @@ function base64ToBytes(text) {
   return bytes
 }
 
-/** 读单曲的原始字节；取不到返回 null（存储被外部改坏过）。 */
-function readBgmBytes(id) {
+/**
+ * 读单曲的 Blob：先查 IndexedDB，没有再回落到 localStorage 里的旧 base64。
+ *
+ * 回落是迁移的一部分而不是历史包袱：老用户升级后的第一次开机可能还没跑迁移
+ * （迁移在设置页打开时才触发），此时片头必须还能放出他选的那首歌。
+ *
+ * @returns Promise<Blob|null>
+ */
+async function readBgmBlob(id) {
+  const stored = await getBgmBlob(id)
+  if (stored instanceof Blob) return stored
+  let raw = null
   try {
-    const raw = window.localStorage.getItem(BGM_DATA_KEY + id)
-    if (raw === null || raw === '') return null
-    return base64ToBytes(raw)
+    raw = window.localStorage.getItem('dsh-550c-boot:bgm:data:' + id)
   } catch (error) {
-    console.error('[dsh-550c-boot] 曲目数据读不出来', error)
     return null
   }
+  if (raw === null || raw === '') return null
+  try {
+    const bytes = base64ToBytes(raw)
+    const mime = readBgmIndex().find((item) => item.id === id)?.mime ?? 'audio/mpeg'
+    return new Blob([bytes], { type: mime })
+  } catch (error) {
+    console.error('[dsh-550c-boot] 旧曲目数据读不出来', error)
+    return null
+  }
+}
+
+/**
+ * 把 localStorage 里的老曲库搬进 IndexedDB。
+ *
+ * 幂等：已搬完的曲目在 IndexedDB 里已经有 Blob，migrateLegacyBgmLibrary 会跳过。
+ * 失败不抛 —— 存储是配菜，不能把设置页带下去。
+ */
+function migrateBgmLibrary() {
+  const ids = readBgmIndex().map((item) => item.id)
+  return migrateLegacyBgmLibrary(
+    ids,
+    base64ToBytes,
+    (bytes) => {
+      const first = readBgmIndex()[0]
+      return new Blob([bytes], { type: first?.mime ?? 'audio/mpeg' })
+    },
+  ).catch((error) => {
+    console.error('[dsh-550c-boot] 曲库迁移失败', error)
+    return { moved: 0, failed: 0 }
+  })
 }
 
 /** 秒 → m:ss。 */
@@ -404,19 +541,22 @@ async function importBgmFile(file) {
   }
   const id = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
   const name = typeof file.name === 'string' && file.name !== '' ? file.name : '未命名'
+  // 直接存 Blob：没有 base64 膨胀，也不占 localStorage 配额。
+  // 先写音频再写索引；索引写失败就把刚写的 Blob 收掉，不留孤儿。
+  let blob = null
   try {
-    window.localStorage.setItem(BGM_DATA_KEY + id, bytesToBase64(bytes))
+    blob = new Blob([bytes], { type: mime })
   } catch (error) {
-    console.error('[dsh-550c-boot] 音频数据存不进去', error)
+    console.error('[dsh-550c-boot] 音频 blob 建不出来', error)
+    return { ok: false, text: '文件装不进内存，请换一个更小的文件。' }
+  }
+  const stored = await putBgmBlob(id, blob)
+  if (!stored) {
     return { ok: false, text: '浏览器存储写不下了，请先删除一首再试。' }
   }
   const next = index.concat([{ id: id, name: name, mime: mime, bytes: size, duration: duration, createdAt: Date.now() }])
   if (!writeBgmIndex(next)) {
-    try {
-      window.localStorage.removeItem(BGM_DATA_KEY + id)
-    } catch (error) {
-      /* 存不下就算了 */
-    }
+    await deleteBgmBlob(id)
     return { ok: false, text: '曲库索引写不进去，请重试。' }
   }
   // 第一首曲子直接设为开机曲目：曲库里没有别的东西可播。
@@ -438,12 +578,20 @@ const bgmPlayer = {
   source: null,
   kind: null,
   trackId: null,
+  baseVolume: 0,
+  fading: false,
+  ducked: false,
+  hiddenPaused: false,
   fadeTimer: null,
   levelTimer: null,
+  duckReleaseTimer: null,
+  handoffTimer: null,
 }
 
 /** 播放状态变化的订阅者（设置页靠它把「试听」按钮切成「停止」）。 */
 const bgmListeners = new Set()
+/** 曲库索引变化的订阅者（550C 页签与 UEG 页签共用同一本机曲库，一边导入/改名/删歌另一边实时同步）。 */
+const bgmLibraryListeners = new Set()
 
 function notifyBgm() {
   for (const listener of bgmListeners) {
@@ -451,6 +599,16 @@ function notifyBgm() {
       listener()
     } catch (error) {
       console.error('[dsh-550c-boot] 播放状态回调出错', error)
+    }
+  }
+}
+
+function notifyBgmLibrary() {
+  for (const listener of bgmLibraryListeners) {
+    try {
+      listener()
+    } catch (error) {
+      console.error('[dsh-550c-boot] 曲库同步回调出错', error)
     }
   }
 }
@@ -540,12 +698,14 @@ function rampBgmLevel(target, ms) {
   step()
 }
 
-/** 放一首曲子。kind 是 'boot'（开机配乐）或 'preview'（设置页试听）。 */
-function playBgmTrack(track, bytes, kind) {
-  stopBgmNow()
+/** 放一首曲子。kind 是 'boot'（550C 片头）、'ueg'（UEG 授权）或 'preview'（设置页试听）。 */
+function playBgmTrack(track, blob, kind, options) {
+  const opts = options || {}
+  // 任何新曲开播前必须强制清掉旧曲（含正在淡出的旧曲），从物理上杜绝双音轨叠播。
+  stopBgmImmediate()
   let url = null
   try {
-    url = URL.createObjectURL(new Blob([bytes], { type: track.mime }))
+    url = URL.createObjectURL(blob)
   } catch (error) {
     console.error('[dsh-550c-boot] 音频 blob 建不出来', error)
     return
@@ -554,9 +714,13 @@ function playBgmTrack(track, bytes, kind) {
   audio.preload = 'auto'
   // 只播一遍，绝不循环。
   audio.loop = false
-  const volume = readBgmVolume()
-  audio.volume = volume
-  const gain = attachBgmGain(audio, volume)
+  const baseVolume = typeof opts.volume === 'number' ? Math.min(1, Math.max(0, opts.volume)) : readBgmVolume()
+  const initialDuck = kind === 'ueg' && uegVoiceSpeaking && readUegBgmDuck() === 'on'
+  const targetVolume = initialDuck ? baseVolume * UEG_BGM_DUCK_FACTOR : baseVolume
+  const fadeInMs = typeof opts.fadeInMs === 'number' && opts.fadeInMs > 0 ? opts.fadeInMs : 0
+  const startVolume = fadeInMs > 0 ? Math.min(targetVolume, 0.001) : targetVolume
+  audio.volume = startVolume
+  const gain = attachBgmGain(audio, startVolume)
   if (gain !== null) audio.volume = 1
   // 接增益图必须在给 src 之前：createMediaElementSource 之后元素的声音
   // 就被重定向进图里了，顺序反了会丢头一段。
@@ -565,7 +729,11 @@ function playBgmTrack(track, bytes, kind) {
   bgmPlayer.url = url
   bgmPlayer.kind = kind
   bgmPlayer.trackId = track.id
+  bgmPlayer.baseVolume = baseVolume
+  bgmPlayer.ducked = initialDuck
+  bgmPlayer.hiddenPaused = false
   audio.addEventListener('ended', () => {
+    if (bgmPlayer.audio !== audio) return
     // 曲子先播完：短淡一下再停，直接切会爆音。
     fadeBgm(BGM_END_FADE_MS)
   })
@@ -574,22 +742,34 @@ function playBgmTrack(track, bytes, kind) {
     console.error('[dsh-550c-boot] 音频播放出错', audio.error)
     stopBgm()
   })
-  let started = null
-  try {
-    started = audio.play()
-  } catch (error) {
-    // 老浏览器里 play() 可能直接抛 —— 音乐失败不该拖垮片头。
-    console.error('[dsh-550c-boot] 音频起不来', error)
-    stopBgm()
-    return
-  }
-  if (started !== undefined && typeof started.catch === 'function') {
-    started.catch((error) => {
-      // 自动播放被策略拦下（浏览器标签页没有用户手势）：静默降级，不影响片头。
-      console.error('[dsh-550c-boot] 音频自动播放被拒绝', error)
+  const startPlayback = () => {
+    if (bgmPlayer.audio !== audio) return
+    let started = null
+    try {
+      started = audio.play()
+    } catch (error) {
+      console.error('[dsh-550c-boot] 音频起不来', error)
       stopBgm()
-    })
+      return
+    }
+    if (fadeInMs > 0) {
+      const dest = bgmPlayer.ducked ? bgmPlayer.baseVolume * UEG_BGM_DUCK_FACTOR : bgmPlayer.baseVolume
+      rampBgmLevel(dest, fadeInMs)
+    }
+    if (started !== undefined && typeof started.catch === 'function') {
+      started.catch((error) => {
+        if (bgmPlayer.audio !== audio) return
+        // UEG 遇浏览器自动播放拦截（NotAllowedError）：挂起等待用户首次点击再补播，不报错。
+        if (kind === 'ueg' && error && error.name === 'NotAllowedError' && typeof opts.onBlocked === 'function') {
+          opts.onBlocked(startPlayback)
+          return
+        }
+        console.error('[dsh-550c-boot] 音频自动播放被拒绝', error)
+        stopBgm()
+      })
+    }
   }
+  startPlayback()
   notifyBgm()
 }
 
@@ -623,17 +803,31 @@ function fadeBgm(ms) {
   }, duration + 180)
 }
 
-/** 停：先淡出 600ms 再真正停。任何路径调它都不会硬切 ✓ */
+/** 停：先淡出再真正停。同时递增代次，作废任何在途的 IndexedDB 异步读盘。 */
 function stopBgm() {
+  bgmPlayEpoch += 1
+  pendingBootFade = null
+  if (bootFadeTimer !== null) {
+    window.clearTimeout(bootFadeTimer)
+    bootFadeTimer = null
+  }
   if (bgmPlayer.audio === null) { stopBgmNow(); return }
   fadeBgm(Math.max(120, readBgmFade()))
 }
+/** 强制立刻停：无视 fading，专供新曲接管或插件卸载时彻底清场。 */
+function stopBgmImmediate() {
+  bgmPlayer.fading = false
+  stopBgmNow()
+}
+
 /** 立刻停：暂停、释放 blob URL、断开增益图。 */
 function stopBgmNow() {
   // 淡出还在跑：不要抢停（桌面端拆除脚手架时会调到这里，
   // 一停就是"淡到一半突然没了"，正是用户听到的那一帧）✗
   if (bgmPlayer.fading === true) return
   bgmPlayer.fading = false
+  bgmPlayer.ducked = false
+  bgmPlayer.hiddenPaused = false
   if (bgmPlayer.fadeTimer !== null) {
     window.clearTimeout(bgmPlayer.fadeTimer)
     bgmPlayer.fadeTimer = null
@@ -642,7 +836,16 @@ function stopBgmNow() {
     window.clearTimeout(bgmPlayer.levelTimer)
     bgmPlayer.levelTimer = null
   }
+  if (bgmPlayer.duckReleaseTimer !== null) {
+    window.clearTimeout(bgmPlayer.duckReleaseTimer)
+    bgmPlayer.duckReleaseTimer = null
+  }
+  if (bgmPlayer.handoffTimer !== null) {
+    window.clearTimeout(bgmPlayer.handoffTimer)
+    bgmPlayer.handoffTimer = null
+  }
   const audio = bgmPlayer.audio
+  const ctx = bgmPlayer.context
   // 先把状态清掉再动元素：load() 会抛一个 error 事件，
   // 那时如果还认得这个 audio，处理器会再停一次。
   bgmPlayer.audio = null
@@ -651,6 +854,7 @@ function stopBgmNow() {
   bgmPlayer.context = null
   bgmPlayer.kind = null
   bgmPlayer.trackId = null
+  bgmPlayer.baseVolume = 0
   if (audio !== null) {
     try {
       audio.pause()
@@ -658,6 +862,13 @@ function stopBgmNow() {
       audio.load()
     } catch (error) {
       /* 元素已经不在了 */
+    }
+  }
+  if (ctx !== null) {
+    try {
+      ctx.close()
+    } catch (error) {
+      /* 已经关了 */
     }
   }
   if (bgmPlayer.url !== null) {
@@ -671,10 +882,20 @@ function stopBgmNow() {
   notifyBgm()
 }
 
-/** UEG 登录界面自带男声配音，两个一起响会撞。 */
+/**
+ * 单调递增的播放代次：IndexedDB 读 Blob 是异步的，每次发起新播放 / 淡出 / 停止
+ * 都推进代次，旧请求回调醒来发现代次不对就立刻退场 —— 绝不漏音、绝不抢播。
+ */
+let bgmPlayEpoch = 0
+/** 在途的开机淡出排程：scheduleBootFade 早于 Blob 读完时暂存，起播瞬间立刻补挂。 */
+let pendingBootFade = null
+
+/** UEG 独占开场（未开连播）时自带独立声景与配音，开机音乐自动让位避免撞声。 */
 function isUegLoginScreen() {
   try {
-    return typeof readLoginScreen === 'function' && readLoginScreen() === 'ueg'
+    if (typeof readLoginScreen !== 'function' || readLoginScreen() !== 'ueg') return false
+    if (typeof readLoginChain === 'function' && readLoginChain() === 'on') return false
+    return true
   } catch (error) {
     return false
   }
@@ -692,11 +913,239 @@ function startBootMusic() {
     if (isUegLoginScreen()) return
     const track = currentBgmTrack()
     if (track === null) return
-    const bytes = readBgmBytes(track.id)
-    if (bytes === null) return
-    playBgmTrack(track, bytes, 'boot')
+    const epoch = ++bgmPlayEpoch
+    pendingBootFade = null
+    // 读 Blob 是异步的；片头不等音乐，但也不能因为「还没读出来」就永远静默。
+    readBgmBlob(track.id).then((blob) => {
+      // 读回来时片头可能已收口/跳过/被新请求顶掉：任何一条成立都绝不漏音。
+      if (
+        epoch !== bgmPlayEpoch ||
+        blob === null ||
+        pluginTornDown ||
+        liveOverlay === null ||
+        liveOverlay.finished === true
+      ) {
+        return
+      }
+      try {
+        playBgmTrack(track, blob, 'boot')
+        // scheduleBootFade 往往在 Blob 读完前就已同步调用；这里按已流逝时长补挂定时淡出。
+        if (pendingBootFade !== null && pendingBootFade.epoch === epoch) {
+          const elapsed = Math.max(0, performance.now() - pendingBootFade.startedAt)
+          const remaining = Math.max(0, pendingBootFade.totalMs - elapsed)
+          pendingBootFade = null
+          scheduleBootFade(remaining)
+        }
+      } catch (error) {
+        console.error('[dsh-550c-boot] 开机音乐起不来', error)
+      }
+    })
   } catch (error) {
     console.error('[dsh-550c-boot] 开机音乐起不来', error)
+  }
+}
+
+/** 当前生效的 UEG 背景曲目。 */
+function currentUegBgmTrack() {
+  const id = readUegBgmCurrent()
+  if (id === '') return null
+  const found = readBgmIndex().find((item) => item.id === id)
+  return found === undefined ? null : found
+}
+
+/** UEG 人声是否正在播报（父页通过 iframe postMessage 同步）。 */
+let uegVoiceSpeaking = false
+/** 浏览器拦截自动播放时挂起的 UEG 音乐补播句柄。 */
+let pendingUegMusicRetry = null
+
+/**
+ * 550C → UEG 连播且两边选了同一首歌：不要先淡到 0 再重头播，
+ * 而是平滑滑向 UEG 音量并设 2 秒兜底定时器，等 UEG 挂载立刻接管。
+ */
+function canHandoffBootToUegMusic() {
+  try {
+    if (!readUegBgmEnabled()) return false
+    if (bgmPlayer.audio === null || bgmPlayer.kind !== 'boot' || bgmPlayer.audio.ended) return false
+    const uegTrack = currentUegBgmTrack()
+    return uegTrack !== null && bgmPlayer.trackId === uegTrack.id
+  } catch (error) {
+    return false
+  }
+}
+
+function handoffBootMusicToUeg() {
+  try {
+    if (bootFadeTimer !== null) {
+      window.clearTimeout(bootFadeTimer)
+      bootFadeTimer = null
+    }
+    pendingBootFade = null
+    if (bgmPlayer.audio === null) return
+    const dest = readUegBgmVolume()
+    bgmPlayer.baseVolume = dest
+    rampBgmLevel(dest, 420)
+    if (bgmPlayer.handoffTimer !== null) window.clearTimeout(bgmPlayer.handoffTimer)
+    // 兜底：若 UEG 因任何异常未能接管，2 秒后自动淡出，绝不永久空放。
+    bgmPlayer.handoffTimer = window.setTimeout(() => {
+      bgmPlayer.handoffTimer = null
+      if (bgmPlayer.kind === 'boot') fadeBgm(readBgmFade())
+    }, 2000)
+  } catch (error) {
+    console.error('[dsh-550c-boot] 连播音乐接力失败', error)
+  }
+}
+
+/**
+ * UEG 背景音乐启动：
+ *   ① 若刚从 550C 连播切入且同曲正在播 → 取消淡出、无缝接管为 'ueg' 声道；
+ *   ② 若 UEG 关了背景音乐 → 顺手把连播残留的 550C 音乐短淡收掉，绝不撞 UEG 语音；
+ *   ③ 否则异步读 IndexedDB Blob，用代次锁防漏音，并以淡入 + 语音闪避平稳起播。
+ */
+function startUegMusic() {
+  try {
+    uegVoiceSpeaking = false
+    pendingUegMusicRetry = null
+    if (!readUegBgmEnabled() || pluginTornDown) {
+      if (bgmPlayer.kind === 'boot' && bgmPlayer.audio !== null) fadeBgm(320)
+      return
+    }
+    const track = currentUegBgmTrack()
+    if (track === null) {
+      if (bgmPlayer.kind === 'boot' && bgmPlayer.audio !== null) fadeBgm(320)
+      return
+    }
+    if (bgmPlayer.audio !== null && bgmPlayer.kind === 'boot' && bgmPlayer.trackId === track.id && !bgmPlayer.audio.ended) {
+      if (bgmPlayer.handoffTimer !== null) {
+        window.clearTimeout(bgmPlayer.handoffTimer)
+        bgmPlayer.handoffTimer = null
+      }
+      if (bgmPlayer.fadeTimer !== null) {
+        window.clearTimeout(bgmPlayer.fadeTimer)
+        bgmPlayer.fadeTimer = null
+      }
+      if (bootFadeTimer !== null) {
+        window.clearTimeout(bootFadeTimer)
+        bootFadeTimer = null
+      }
+      bgmPlayer.fading = false
+      bgmPlayer.kind = 'ueg'
+      bgmPlayer.baseVolume = readUegBgmVolume()
+      const want = uegVoiceSpeaking && readUegBgmDuck() === 'on'
+        ? bgmPlayer.baseVolume * UEG_BGM_DUCK_FACTOR
+        : bgmPlayer.baseVolume
+      bgmPlayer.ducked = uegVoiceSpeaking && readUegBgmDuck() === 'on'
+      rampBgmLevel(want, 260)
+      notifyBgm()
+      return
+    }
+    // 不同曲或独立进入 UEG：停掉试听/550C 残留，递增代次后读盘起播。
+    const epoch = ++bgmPlayEpoch
+    pendingBootFade = null
+    if (bootFadeTimer !== null) {
+      window.clearTimeout(bootFadeTimer)
+      bootFadeTimer = null
+    }
+    if (bgmPlayer.audio !== null) fadeBgm(260)
+    readBgmBlob(track.id).then((blob) => {
+      if (
+        epoch !== bgmPlayEpoch ||
+        blob === null ||
+        pluginTornDown ||
+        (typeof liveLogin !== 'undefined' && liveLogin === null)
+      ) {
+        return
+      }
+      try {
+        playBgmTrack(track, blob, 'ueg', {
+          volume: readUegBgmVolume(),
+          fadeInMs: UEG_BGM_FADE_IN_MS,
+          onBlocked: (retry) => {
+            pendingUegMusicRetry = { epoch: epoch, retry: retry, until: performance.now() + 8000 }
+          },
+        })
+      } catch (error) {
+        console.error('[dsh-550c-boot] UEG 背景音乐起不来', error)
+      }
+    })
+  } catch (error) {
+    console.error('[dsh-550c-boot] UEG 背景音乐起不来', error)
+  }
+}
+
+/** 语音闪避（Ducking）：UEG 播报人声时把背景音乐平滑压到 25%，说完后延迟 120ms 回升。 */
+function duckUegMusic(speaking) {
+  try {
+    uegVoiceSpeaking = speaking === true
+    if (bgmPlayer.kind !== 'ueg' || bgmPlayer.audio === null || bgmPlayer.fading) return
+    if (readUegBgmDuck() !== 'on') return
+    if (bgmPlayer.duckReleaseTimer !== null) {
+      window.clearTimeout(bgmPlayer.duckReleaseTimer)
+      bgmPlayer.duckReleaseTimer = null
+    }
+    if (speaking) {
+      bgmPlayer.ducked = true
+      rampBgmLevel(bgmPlayer.baseVolume * UEG_BGM_DUCK_FACTOR, UEG_BGM_DUCK_DOWN_MS)
+      return
+    }
+    bgmPlayer.duckReleaseTimer = window.setTimeout(() => {
+      bgmPlayer.duckReleaseTimer = null
+      if (bgmPlayer.kind !== 'ueg' || bgmPlayer.audio === null || bgmPlayer.fading || uegVoiceSpeaking) return
+      bgmPlayer.ducked = false
+      rampBgmLevel(bgmPlayer.baseVolume, UEG_BGM_DUCK_UP_MS)
+    }, UEG_BGM_DUCK_RELEASE_DELAY_MS)
+  } catch (error) {
+    /* 闪避失败不影响主流程 */
+  }
+}
+
+/** 用户点击/按键后，若之前 UEG 背景音乐被自动播放策略拦截，立即补播。 */
+function resumePendingUegMusic() {
+  try {
+    if (pendingUegMusicRetry === null) return
+    const task = pendingUegMusicRetry
+    pendingUegMusicRetry = null
+    if (task.epoch !== bgmPlayEpoch || performance.now() > task.until) return
+    task.retry()
+  } catch (error) {
+    /* 静默跳过 */
+  }
+}
+
+/** 窗口切到后台时同步暂停 UEG 背景音乐，避免画面停住但音乐独奏。 */
+function pauseUegMusicForHidden(hidden) {
+  try {
+    if (bgmPlayer.kind !== 'ueg' || bgmPlayer.audio === null || bgmPlayer.fading) return
+    if (hidden) {
+      if (!bgmPlayer.audio.paused) {
+        bgmPlayer.hiddenPaused = true
+        bgmPlayer.audio.pause()
+      }
+      return
+    }
+    if (bgmPlayer.hiddenPaused) {
+      bgmPlayer.hiddenPaused = false
+      bgmPlayer.audio.play().catch(() => {})
+    }
+  } catch (error) {
+    /* 忽略 */
+  }
+}
+
+/** UEG 结束或跳过：平滑淡出并失效所有在途读取。 */
+function fadeOutUegMusic(overrideMs) {
+  try {
+    uegVoiceSpeaking = false
+    pendingUegMusicRetry = null
+    bgmPlayEpoch += 1
+    if (bgmPlayer.duckReleaseTimer !== null) {
+      window.clearTimeout(bgmPlayer.duckReleaseTimer)
+      bgmPlayer.duckReleaseTimer = null
+    }
+    if (bgmPlayer.kind !== 'ueg' || bgmPlayer.audio === null) return
+    const ms = typeof overrideMs === 'number' ? overrideMs : readUegBgmFade()
+    fadeBgm(ms)
+  } catch (error) {
+    console.error('[dsh-550c-boot] UEG 背景音乐淡出失败', error)
   }
 }
 
@@ -717,28 +1166,43 @@ function currentBgmTrack() {
  */
 function fadeOutBootMusic(overrideMs) {
   try {
+    // 无论当前音频是否已从 IndexedDB 读出，先作废在途读盘并清掉排程定时器：
+    // 避免秒按 Esc 跳过后，几十毫秒后 Blob 读完反而冒出声音。
+    bgmPlayEpoch += 1
+    pendingBootFade = null
+    if (bootFadeTimer !== null) {
+      window.clearTimeout(bootFadeTimer)
+      bootFadeTimer = null
+    }
     // 不再用 kind 做门禁：片头收口时不管当前是哪条路径起的，都要淡出，
     // 否则一旦 kind 不是 'boot'，这里直接 return，音乐就被后续 stopBgm 硬切 ✗
     if (bgmPlayer.audio === null) return
-    // 不传就用设置里的淡出时长；片头收口时传画面的 620ms ——
-    // 让「画面渐隐」和「音乐渐弱」同时结束，否则音乐会比画面多响一截，听着像硬切。
-    // 优先用设置里的淡出时长（用户可调 0.5–4 秒）；只有显式传参时才覆盖 ✓
-    const ms = typeof overrideMs === "number" ? overrideMs : readBgmFade()
-        fadeBgm(ms)
+    // 优先用设置里的淡出时长（用户可调 0.3–4 秒）；只有显式传参时才覆盖 ✓
+    const ms = typeof overrideMs === 'number' ? overrideMs : readBgmFade()
+    fadeBgm(ms)
   } catch (error) {
     console.error('[dsh-550c-boot] 开机音乐淡出失败', error)
   }
 }
-/** 按片头总时长提前排好淡出：淡出正好收在画面结束的那一刻 ✓ */
+/** 按片头总时长提前排好淡出：淡出正好收在画面结束后的余韵里 ✓ */
 let bootFadeTimer = null
 function scheduleBootFade(splashTotalMs) {
   try {
     if (bootFadeTimer !== null) window.clearTimeout(bootFadeTimer)
     bootFadeTimer = null
-    if (bgmPlayer.audio === null) return
+    const total = Number(splashTotalMs)
+    if (!Number.isFinite(total)) return
+    if (bgmPlayer.audio === null) {
+      // Blob 还在异步从 IndexedDB 读取中：记下代次与起点，起播时立刻补挂定时淡出。
+      if (bgmPlayEpoch > 0) {
+        pendingBootFade = { epoch: bgmPlayEpoch, startedAt: performance.now(), totalMs: total }
+      }
+      return
+    }
+    pendingBootFade = null
     const fade = Math.max(BGM_FADE_MIN_MS, readBgmFade())
-    // 让淡出在【画面结束后约 0.5 秒】才收完，听感上更自然 ✓（见 BGM_TAIL_MS）
-    const delay = Math.max(0, Number(splashTotalMs) + BGM_TAIL_MS - fade)
+    // 让淡出在【画面结束后约 2.5 秒】才收完，听感上更自然 ✓（见 BGM_TAIL_MS）
+    const delay = Math.max(0, total + BGM_TAIL_MS - fade)
     bootFadeTimer = window.setTimeout(() => {
       bootFadeTimer = null
       fadeBgm(fade)
@@ -748,12 +1212,17 @@ function scheduleBootFade(splashTotalMs) {
   }
 }
 
-/** 试听一首曲子（设置页用）。与开机配乐互斥：这里先把正在放的停掉。 */
-function previewBgm(track) {
+/**
+ * 试听一首曲子（设置页用）。与开机配乐互斥：这里先把正在放的停掉。
+ *
+ * 返回值变成 Promise<boolean>：Blob 要从 IndexedDB 读，是异步的。
+ */
+async function previewBgm(track) {
   stopBgm()
-  const bytes = readBgmBytes(track.id)
-  if (bytes === null) return false
-  playBgmTrack(track, bytes, 'preview')
+  const epoch = ++bgmPlayEpoch
+  const blob = await readBgmBlob(track.id)
+  if (epoch !== bgmPlayEpoch || blob === null) return false
+  playBgmTrack(track, blob, 'preview')
   return true
 }
 
@@ -844,12 +1313,23 @@ let bgmFileSeq = 0
  * 留在组件里只会让"外壳"重新长成两百行 —— 也就是这轮要消掉的那种结构。
  * 抽出来之后，外壳只负责拼装，逻辑要单测也能单独喂。
  */
-function useMusicLibrary() {
-  const [enabled, setEnabled] = React.useState(readBgmEnabled)
-  const [volume, setVolume] = React.useState(readBgmVolume)
-  const [fade, setFade] = React.useState(readBgmFade)
+function useMusicLibrary(scope) {
+  const isUeg = scope === 'ueg'
+  const readEnabled = isUeg ? readUegBgmEnabled : readBgmEnabled
+  const writeEnabled = isUeg ? writeUegBgmEnabled : writeBgmEnabled
+  const readCurrent = isUeg ? readUegBgmCurrent : readBgmCurrent
+  const writeCurrent = isUeg ? writeUegBgmCurrent : writeBgmCurrent
+  const readVolume = isUeg ? readUegBgmVolume : readBgmVolume
+  const writeVolume = isUeg ? writeUegBgmVolume : writeBgmVolume
+  const readFade = isUeg ? readUegBgmFade : readBgmFade
+  const writeFade = isUeg ? writeUegBgmFade : writeBgmFade
+
+  const [enabled, setEnabled] = React.useState(readEnabled)
+  const [volume, setVolume] = React.useState(readVolume)
+  const [fade, setFade] = React.useState(readFade)
+  const [duck, setDuck] = React.useState(readUegBgmDuck)
   const [index, setIndex] = React.useState(readBgmIndex)
-  const [current, setCurrent] = React.useState(readBgmCurrent)
+  const [current, setCurrent] = React.useState(readCurrent)
   const [note, setNote] = React.useState(null)
   const [editing, setEditing] = React.useState(null)
   const [confirming, setConfirming] = React.useState(null)
@@ -861,6 +1341,19 @@ function useMusicLibrary() {
     ensureMusicStyle()
   }, [])
 
+  // 老曲库搬进 IndexedDB：只在设置页打开时跑一次，幂等。
+  // 失败不提示（下次打开再试），成功也不提示（用户不需要知道存储层换了）。
+  React.useEffect(() => {
+    migrateBgmLibrary().then(() => {
+      // 搬完之后对一次账：IndexedDB 里有没有索引里已经没有的孤儿。
+      // 只读不删 —— 删除不可逆，宁可留一点垃圾也不误删用户的歌。
+      findOrphanBgmBlobs(readBgmIndex().map((item) => item.id)).then((orphans) => {
+        if (orphans.length === 0) return
+        console.info('[dsh-550c-boot] 发现 ' + String(orphans.length) + ' 首孤儿曲目，已保留未删')
+      })
+    })
+  }, [])
+
   // 播放状态是模块里的，界面靠这个订阅跟着变（试听按钮在「试听 / 停止」之间切）。
   React.useEffect(() => {
     const listener = () => setPreviewing(readPreviewTrackId())
@@ -870,15 +1363,32 @@ function useMusicLibrary() {
     }
   }, [])
 
+  // 550C 与 UEG 页签共享曲库：任一侧导入/改名/删歌后，另一侧立即刷新列表。
+  React.useEffect(() => {
+    const syncLib = () => {
+      setIndex(readBgmIndex())
+      setCurrent(readCurrent())
+    }
+    bgmLibraryListeners.add(syncLib)
+    return () => {
+      bgmLibraryListeners.delete(syncLib)
+    }
+  }, [])
+
   // 滑杆是连续拖动的：写存储按 200ms 收一次，不然拖一次写几十次。
-  useDebouncedWrite(volume, writeBgmVolume)
-  useDebouncedWrite(fade, writeBgmFade)
+  useDebouncedWrite(volume, writeVolume)
+  useDebouncedWrite(fade, writeFade)
 
   /* ── 唯一的写入口：子组件只调这些，不碰存储 ───────────────────────── */
 
   const toggleEnabled = (next) => {
-    writeBgmEnabled(next)
+    writeEnabled(next)
     setEnabled(next)
+  }
+
+  const toggleDuck = (next) => {
+    writeUegBgmDuck(next)
+    setDuck(readUegBgmDuck())
   }
 
   const pickFile = () => {
@@ -894,26 +1404,27 @@ function useMusicLibrary() {
     input.value = ''
     if (!file) return
     const wasEmpty = readBgmIndex().length === 0
-    const wasEnabled = readBgmEnabled()
+    const wasEnabled = readEnabled()
     importBgmFile(file).then((result) => {
       if (result.ok) {
-        if (wasEmpty && !wasEnabled) {
-          // 第一次导入：直接把它接上，省得用户导入完还要自己再拨一遍开关。
-          writeBgmEnabled(true)
+        if (isUeg && result.id) writeUegBgmCurrent(result.id)
+        if ((wasEmpty || isUeg) && !wasEnabled) {
+          writeEnabled(true)
           setEnabled(true)
-          result.text = result.text + '已设为开机曲目，开机音乐已打开。'
+          result.text = result.text + (isUeg ? '已设为 UEG 背景曲目并开启。' : '已设为开机曲目，开机音乐已打开。')
         }
         setIndex(readBgmIndex())
-        setCurrent(readBgmCurrent())
+        setCurrent(readCurrent())
+        notifyBgmLibrary()
       }
       setNote({ ok: result.ok, text: result.text })
     })
   }
 
   const setCurrentTrack = (id) => {
-    writeBgmCurrent(id)
+    writeCurrent(id)
     setCurrent(id)
-    setNote({ ok: true, text: '已设为开机曲目。' })
+    setNote({ ok: true, text: isUeg ? '已设为 UEG 背景曲目。' : '已设为开机曲目。' })
   }
 
   const startRename = (id) => {
@@ -924,34 +1435,47 @@ function useMusicLibrary() {
   const commitRename = (id, value) => {
     const next = renameInIndex(readBgmIndex(), id, String(value ?? '').trim())
     setEditing(null)
-    if (next !== null && writeBgmIndex(next)) setIndex(next)
+    if (next !== null && writeBgmIndex(next)) {
+      setIndex(next)
+      notifyBgmLibrary()
+    }
   }
 
-  const removeTrack = (id) => {
+  const removeTrack = async (id) => {
     const track = readBgmIndex().find((item) => item.id === id)
     stopPreviewBgm()
-    try {
-      window.localStorage.removeItem(BGM_DATA_KEY + id)
-    } catch (error) {
-      /* 存不下也就那样 */
-    }
+    // 索引先落盘，Blob 后删：反过来的话，索引写失败会留下悬空条目。
     const next = readBgmIndex().filter((item) => item.id !== id)
     writeBgmIndex(next)
     if (readBgmCurrent() === id) writeBgmCurrent(next.length > 0 ? next[0].id : '')
+    try {
+      if (window.localStorage.getItem(UEG_BGM_CURRENT_KEY) === id) {
+        writeUegBgmCurrent(next.length > 0 ? next[0].id : '')
+      }
+    } catch (error) {
+      /* private mode */
+    }
+    try {
+      await deleteBgmBlob(id)
+    } catch (error) {
+      /* 删不掉最多留一点垃圾，不影响功能 */
+    }
     setIndex(next)
-    setCurrent(readBgmCurrent())
+    setCurrent(readCurrent())
     setConfirming(null)
+    notifyBgmLibrary()
     setNote({ ok: true, text: '已删除' + (track === undefined ? '' : '「' + track.name + '」') + '。' })
   }
 
-  const togglePreview = (track) => {
+  const togglePreview = async (track) => {
     if (previewing === track.id) {
       stopPreviewBgm()
       setPreviewing(null)
       return
     }
     // 试听和开机配乐互斥：开新的之前先停旧的。
-    if (!previewBgm(track)) {
+    const started = await previewBgm(track)
+    if (!started) {
       setNote({ ok: false, text: '这条曲目的音频数据读不出来，删掉重导一次。' })
       return
     }
@@ -964,6 +1488,7 @@ function useMusicLibrary() {
     enabled: enabled,
     volume: volume,
     fade: fade,
+    duck: duck,
     index: index,
     current: current,
     note: note,
@@ -974,6 +1499,7 @@ function useMusicLibrary() {
     used: used,
     setVolume: setVolume,
     setFade: setFade,
+    toggleDuck: toggleDuck,
     setConfirming: setConfirming,
     toggleEnabled: toggleEnabled,
     pickFile: pickFile,
@@ -995,7 +1521,7 @@ function MusicRow() {
     React.createElement(
       'div',
       { className: 'dsh550c-note' },
-      '完整档约 17 秒 · 简易档约 4 秒 · 建议导入 19 秒左右。超过片头长度的部分不会播放，音乐会随片头结束渐弱淡出。',
+      '无需提前裁剪：完整档约 17 秒 · 简易档约 4 秒，完整音频可直接导入本机曲库（IndexedDB，上限 200 MB），超出片头部分自动渐弱淡出。',
     ),
     React.createElement(MusicTransport, {
       fileId: music.fileId,
@@ -1130,6 +1656,7 @@ function MusicLibrary(props) {
         key: track.id,
         track: track,
         isCurrent: props.current === track.id,
+        selectLabel: props.selectLabel || '设为开机',
         isEditing: props.editing === track.id,
         isConfirming: props.confirming === track.id,
         isPreviewing: props.previewing === track.id,
@@ -1144,7 +1671,7 @@ function MusicLibrary(props) {
   )
 }
 
-/** 单首曲目：试听 / 设为开机 / 重命名（Enter 或失焦提交）/ 删除（二次确认）。 */
+/** 单首曲目：试听 / 设为当前 / 重命名（Enter 或失焦提交）/ 删除（二次确认）。 */
 function MusicTrackItem(props) {
   const track = props.track
   return React.createElement(
@@ -1185,7 +1712,7 @@ function MusicTrackItem(props) {
         : React.createElement(
             'button',
             { type: 'button', className: 'dsh550c-preview', onClick: () => props.onSetCurrent(track.id) },
-            '设为开机',
+            props.selectLabel || '设为开机',
           ),
       props.isEditing
         ? null
@@ -1212,4 +1739,114 @@ function MusicTrackItem(props) {
 /** 空库提示。 */
 function MusicEmptyHint() {
   return React.createElement('div', { className: 'dsh550c-music-empty' }, '曲库为空。点「导入音频」选一个本地音频文件。')
+}
+
+/** UEG 背景音乐区块：与 550C 共用本机 IndexedDB 曲库，但拥有独立开关 / 选曲 / 音量 / 淡出 / 语音闪避。 */
+function UegMusicRow() {
+  const music = useMusicLibrary('ueg')
+  const toggleOptions = [
+    { value: false, label: '关闭' },
+    { value: true, label: '开启' },
+  ]
+  const duckOptions = [
+    { value: 'on', label: '自动压低' },
+    { value: 'off', label: '保持原音量' },
+  ]
+  return React.createElement(
+    'div',
+    { className: 'dsh550c-music' },
+    React.createElement(
+      'div',
+      { className: 'dsh550c-row' },
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-text' },
+        React.createElement('div', { className: 'dsh550c-row-title' }, 'UEG 背景音乐'),
+        React.createElement('div', { className: 'dsh550c-row-desc' }, '与 550C 共享本地曲库，可独立选曲、调音量与淡出；与 550C 连播同曲时无缝衔接，不同曲自动切换。'),
+      ),
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-ctrl' },
+        React.createElement(
+          'div',
+          { className: 'dsh550c-seg' },
+          toggleOptions.map((option) =>
+            React.createElement(
+              'button',
+              {
+                key: String(option.value),
+                type: 'button',
+                className: music.enabled === option.value ? 'on' : '',
+                onClick: () => music.toggleEnabled(option.value),
+              },
+              option.label,
+            ),
+          ),
+        ),
+      ),
+    ),
+    React.createElement(
+      'div',
+      { className: 'dsh550c-row' },
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-text' },
+        React.createElement('div', { className: 'dsh550c-row-title' }, '人声闪避'),
+        React.createElement('div', { className: 'dsh550c-row-desc' }, 'UEG 语音播报时自动把背景音乐平滑压低至 25%，说完自动回升，防止与人声冲突。'),
+      ),
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-ctrl' },
+        React.createElement(
+          'div',
+          { className: 'dsh550c-seg' },
+          duckOptions.map((option) =>
+            React.createElement(
+              'button',
+              {
+                key: option.value,
+                type: 'button',
+                className: music.duck === option.value ? 'on' : '',
+                onClick: () => music.toggleDuck(option.value),
+              },
+              option.label,
+            ),
+          ),
+        ),
+      ),
+    ),
+    React.createElement(MusicTransport, {
+      fileId: music.fileId,
+      volume: music.volume,
+      fade: music.fade,
+      onPickFile: music.pickFile,
+      onFilePicked: music.onFilePicked,
+      onVolume: music.setVolume,
+      onFade: music.setFade,
+    }),
+    music.note === null
+      ? null
+      : React.createElement('div', { className: 'dsh550c-note ' + (music.note.ok ? 'up' : 'bad') }, music.note.text),
+    React.createElement(
+      'div',
+      { className: 'dsh550c-note' },
+      '共享曲库已用 ' + formatBgmSize(music.used) + ' / ' + String(Math.round(BGM_TOTAL_MAX_BYTES / 1024 / 1024 * 10) / 10) + ' MB',
+    ),
+    music.index.length === 0
+      ? React.createElement(MusicEmptyHint)
+      : React.createElement(MusicLibrary, {
+          tracks: music.index,
+          current: music.current,
+          selectLabel: '设为 UEG',
+          editing: music.editing,
+          confirming: music.confirming,
+          previewing: music.previewing,
+          onPreview: music.togglePreview,
+          onSetCurrent: music.setCurrentTrack,
+          onStartRename: music.startRename,
+          onCommitRename: music.commitRename,
+          onConfirm: music.setConfirming,
+          onRemove: music.removeTrack,
+        }),
+  )
 }

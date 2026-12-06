@@ -11,20 +11,28 @@
 /** The General-settings row: mode segmented control + a preview button. */
 function SettingsRow() {
   const [mode, setMode] = React.useState(readMode)
+  const [hint, setHint] = React.useState('')
 
   React.useEffect(() => {
     ensureRowStyle()
+    const sync = () => setMode(readMode())
+    window.addEventListener('dsh550c:boot-mode-changed', sync)
+    return () => window.removeEventListener('dsh550c:boot-mode-changed', sync)
   }, [])
 
   const choose = React.useCallback((next) => {
-        // 互斥：UEG 登录界面开着时不能开片头 —— 否则会先播 16 秒片头、再播 UEG 三幕（两段片头）。
-        // 反向的那一半在 login.js 的档位按钮上（片头开着时 UEG 那档直接 disabled）。
-        if (next !== 'off' && typeof readLoginScreen === 'function' && readLoginScreen() === 'ueg') {
-          window.alert('UEG 登录界面开着，两者只能留一个：请先把「登录授权界面」设为关闭')
-          return
-        }
-        writeMode(next)
+    const notes = []
+    const chained = typeof readLoginChain === 'function' && readLoginChain() === 'on'
+    if (next !== 'off' && !chained) {
+      if (typeof readLoginScreen === 'function' && readLoginScreen() !== 'off') {
+        writeLoginScreen('off')
+        notes.push('UEG 授权')
+      }
+    }
+    writeMode(next)
     setMode(next)
+    setHint(notes.length > 0 ? '已自动关闭 ' + notes.join('、') + '，避免开机重复播放。' : '')
+    if (typeof notifyBootSummary === 'function') notifyBootSummary()
   }, [])
 
   const options = [
@@ -45,13 +53,14 @@ function SettingsRow() {
         { className: 'dsh550c-row-desc' },
         '启动时播放 550C 片头；完整模式可用点击或 Esc 跳过。',
       ),
+      hint !== '' ? React.createElement('div', { className: 'dsh550c-note up' }, hint) : null,
     ),
     React.createElement(
       'div',
-      { className: 'dsh550c-row-ctrl' },
+      { className: 'dsh550c-row-ctrl dsh550c-boot-controls' },
       React.createElement(
         'div',
-        { className: 'dsh550c-seg' },
+        { className: 'dsh550c-seg', role: 'group', 'aria-label': '片头档位' },
         options.map((option) =>
           React.createElement(
             'button',
@@ -59,6 +68,7 @@ function SettingsRow() {
               key: option.value,
               type: 'button',
               className: mode === option.value ? 'on' : '',
+              'aria-pressed': mode === option.value,
               onClick: () => choose(option.value),
             },
             option.label,
@@ -67,8 +77,58 @@ function SettingsRow() {
       ),
       React.createElement(
         'button',
-        { type: 'button', className: 'dsh550c-preview', onClick: () => mountOverlay(true) },
+        { type: 'button', className: 'dsh550c-preview primary', onClick: () => mountOverlay(true) },
         '预览',
+      ),
+    ),
+  )
+}
+
+/** 550C 片头播放倍速行：0.75× / 1× / 1.5× / 2×，默认 1× 原作速度。 */
+function SpeedRow() {
+  const [speed, setSpeed] = React.useState(readSpeed)
+
+  React.useEffect(() => {
+    ensureRowStyle()
+  }, [])
+
+  const choose = React.useCallback((next) => {
+    writeSpeed(next)
+    setSpeed(readSpeed())
+  }, [])
+
+  return React.createElement(
+    'div',
+    { className: 'dsh550c-row' },
+    React.createElement(
+      'div',
+      { className: 'dsh550c-row-text' },
+      React.createElement('div', { className: 'dsh550c-row-title' }, '播放倍速'),
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-desc' },
+        '调节 550C 片头的播放节奏；默认 1× 为原作速度，切换后点上方「预览」即可体验。',
+      ),
+    ),
+    React.createElement(
+      'div',
+      { className: 'dsh550c-row-ctrl' },
+      React.createElement(
+        'div',
+        { className: 'dsh550c-seg', role: 'group', 'aria-label': '550C 片头播放倍速' },
+        SPEED_VALUES.map((value) =>
+          React.createElement(
+            'button',
+            {
+              key: String(value),
+              type: 'button',
+              className: speed === value ? 'on' : '',
+              'aria-pressed': speed === value,
+              onClick: () => choose(value),
+            },
+            String(value) + '×',
+          ),
+        ),
       ),
     ),
   )

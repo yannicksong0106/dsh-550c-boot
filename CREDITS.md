@@ -31,7 +31,7 @@
 |---|---|
 | 存储 | 音频以 base64 存 `localStorage`（键 `dsh-550c-boot:bgm:data:<id>`），曲库总容量硬上限 3 MB |
 | 淡出 | 走 Web Audio 的 `GainNode` + 音量斜坡，不是直接改 `volume`，避免爆音 |
-| 与配音共存 | UEG 登录界面下自动不播（那里自带男声/女声配音，两个一起响会撞） |
+| 与配音共存 | UEG 登录界面下自动不播（那里走系统语音，两个一起响会撞） |
 | 异常隔离 | 音乐相关异常全部在内部吞掉，任何失败都不影响片头本身 |
 
 ## 550C 片头动画与 HTML 源码 —— Voidpocket
@@ -41,12 +41,14 @@
 只对它做定点改写（`:host` 作用域、可取消定时器、去掉页面级监听等），样式表、DOM 结构与动画脚本逐字保真。
 配色（琥珀 CRT 阶梯）、面板布局、时间线节奏都出自这份原稿。登录阶段的 550C 主题沿用同一套配色。
 
-## 第三方素材：本项目不使用
+## 第三方素材：发布包的实际内容
 
 - **不包含**任何影视作品的画面、声音、音乐、配音、官方标识或字体文件。
 - 「UEG」「550C」等**名称与术语**用于描述界面风格；相关作品与名称的权利归其权利人所有。
-- 语音默认走**系统 TTS**（`speechSynthesis`），音效由 **WebAudio 现场合成**；
-  本仓库与 npm 包不携带任何此类素材。
+- npm 发布包携带 UEG 页面、UEG 徽记与锁定版式图形（`ueg-seal-white.png` / `ueg-lockup-white.png`）、维护者用 MiMo TTS 自合成的 20 条中/英双语女声/男声终端提示音（`preview/voice/voice-{female,male,zh-female,zh-male}-{1..5}.wav`）、三个运行时脚本与 Natural Earth 派生点云；逐项许可见
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 音效由 **WebAudio 现场合成**；若随包 WAV 缺失或加载失败，自动回落至**系统 TTS**（`speechSynthesis`）。
+- `src/orbit-boot.js` 与 `preview/orbit/`（中国载人航天相关开发内容）仅保留为开发态文件，不进入默认构建、设置入口或 npm 包。
 - 本项目是**非官方**插件，与影视作品权利人无任何关联，亦未获得其授权或背书。
 
 - 原稿：`assets/550C-source.html`（归档，构建的输入）
@@ -63,3 +65,5 @@
 
 - 移植后的动画代码不引入任何运行时依赖；`react` 只是客户端插件可选的 external（设置行用）。
 - 预览截图里的 550C 界面全部来自上面那份原稿，没有第三方素材。
+- 发布包内的第三方代码与数据许可（jsQR、qrcode-generator、Natural Earth）集中列在
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

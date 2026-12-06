@@ -18,3 +18,16 @@ vendor/
 # 画布与视频工程（DrawAI 生成物，不进仓库）
 *.drawai
 .out/
+
+# 未获授权的 Orbit / 中国载人航天开发态源码与预览页（仅本机开发，不进仓库与发布包）
+src/orbit-boot.js
+preview/orbit/
+
+# 本机下载的无关插件包缓存
+dsh-plugins/
+# DrawAI 缓存、导出媒体与本地实验截图（仅本机保留，不进仓库）
+.drawai-cache/
+.drawai-motion/
+*.drawai.media/
+pilot-*.mp4
+labs/

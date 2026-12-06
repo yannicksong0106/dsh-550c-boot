@@ -65,6 +65,30 @@ for (const [pattern, replacement] of cssRewrites) {
 }
 must(!/(^|\n)\s*(html|body)\b/.test(css), 'stylesheet still targets html/body')
 
+// Keep the faint standby mark until each path's draw-in actually starts.
+// The original .finished rules then take over for the glow beat.
+// --dsh550c-speed (default 1) lets the user speed up or slow down the intro cleanly.
+css += `
+#logo .dsh550c-reveal {
+  opacity: .08;
+  animation: dsh550c-wipe calc(600ms / var(--dsh550c-speed, 1)) cubic-bezier(.4,0,.2,1) var(--dsh550c-delay) forwards,
+             dsh550c-brighten calc(350ms / var(--dsh550c-speed, 1)) ease var(--dsh550c-delay) forwards;
+}
+#logo.finished .dsh550c-reveal { opacity: 1; }
+#boot { transition-duration: calc(.55s / var(--dsh550c-speed, 1)); }
+#app { transition-duration: calc(.5s / var(--dsh550c-speed, 1)); }
+.boot-text.show { animation-duration: calc(.6s / var(--dsh550c-speed, 1)); }
+#final { transition-duration: calc(.52s / var(--dsh550c-speed, 1)), calc(.44s / var(--dsh550c-speed, 1)); }
+@keyframes dsh550c-wipe {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes dsh550c-brighten {
+  from { opacity: .08; }
+  to { opacity: 1; }
+}
+`
+
 // ── markup ──────────────────────────────────────────────────────────────────
 const bootMarkup = sliceElement(html, '<div id="boot">')
 const appMarkup = sliceElement(html, '<div id="app">')
@@ -111,20 +135,63 @@ js = js.replace(
 // Popup windows are appended to the stage, not to document.body: they must stay
 // inside the shadow root or the scoped stylesheet would not reach them.
 
-// 4. sleep() and setTimeout() become cancellable, so one skip unwinds the whole
-//    async run instead of leaving orphaned timers behind the fade.
+// 4. Let CSS schedule the stagger on one timeline instead of nesting two frame
+//    callbacks per path. Measure geometry before writing styles to the SVG.
+const bootFn = /function playBoot\(\)\{[\s\S]*?\n\}/
+must(bootFn.test(js), 'playBoot() not found')
+js = js.replace(bootFn, `function playBoot(){
+  const logo = $('#logo');
+  const bootText = $('#bootText');
+  const paths = Array.from(logo.querySelectorAll('path'), el => ({ el, x: el.getBBox().x }));
+  paths.sort((a, b) => a.x - b.x);
+  paths.forEach(({ el }, i) => {
+    el.style.setProperty('--dsh550c-delay', scaleMs(250 + i * 300, 0) + 'ms');
+    el.classList.add('dsh550c-reveal');
+  });
+  setTimeout(() => bootText.classList.add('show'), 2400);
+  const totalMs = 250 + paths.length * 300 + 400;
+  setTimeout(() => logo.classList.add('finished'), totalMs);
+  return totalMs + 600;
+}`)
+
+// 4b. Scale typing cadence faithfully with playbackRate.
+//     At 1x we keep exact original stride=3 & sleep(speed); at >1x we scale stride
+//     and skip Windows 15.6ms timer clamping via the overshoot compensator so 1.5x/2x/3x
+//     genuinely accelerate visibly and smoothly.
+const typeFn = /async function type\(text, cls = "", speed = 1\)\{[\s\S]*?\n\}/
+must(typeFn.test(js), 'type() not found')
+js = js.replace(typeFn, `async function type(text, cls = "", speed = 1){
+  const el = mainLine("", cls);
+  if (playbackRate === 1){
+    for (let i = 0; i < text.length; i += 3){
+      el.textContent += text.slice(i, i + 3);
+      mainBody.scrollTop = mainBody.scrollHeight;
+      await sleep(speed);
+    }
+    await sleep(4);
+    return;
+  }
+  const step = Math.max(2, Math.round(3 * Math.max(1, playbackRate * 1.15)));
+  const tick = speed <= 4 ? 14 : speed;
+  for (let i = 0; i < text.length; i += step){
+    el.textContent += text.slice(i, i + step);
+    mainBody.scrollTop = mainBody.scrollHeight;
+    await sleep(tick);
+  }
+  await sleep(speed <= 4 ? 14 : 4);
+}`)
+
+// 5. Route every timer and frame through the same cancellation scope.
 js = js.replace(
   'const sleep = ms => new Promise(r => setTimeout(r, ms));',
   '/* sleep() comes from the wrapper: cancellable. */',
 )
 must(!/const sleep = ms =>/.test(js), 'sleep() was not replaced')
 js = js.replace(/(?<![\w.])setTimeout\(/g, 'later(')
-
-// 5. Track the two untracked intervals so cancel() can stop them.
-js = js.replace('function startClock(){ setInterval(', 'function startClock(){ clockTimer = setInterval(')
-js = js.replace('function startFps(){ setInterval(', 'function startFps(){ fpsTimer = setInterval(')
-must(js.includes('clockTimer = setInterval('), 'startClock was not tracked')
-must(js.includes('fpsTimer = setInterval('), 'startFps was not tracked')
+js = js.replace(/(?<![\w.])setInterval\(/g, 'repeat(')
+js = js.replace(/(?<![\w.])clearInterval\(/g, 'stopRepeat(')
+js = js.replace(/(?<![\w.])requestAnimationFrame\(/g, 'nextFrame(')
+must(!/\b(?:setTimeout|setInterval|clearInterval|requestAnimationFrame)\(/.test(js), 'untracked show callback')
 
 // 6. Remove bootUp(): the wrapper's start() owns that sequence and additionally
 //    handles simple mode (where no #app exists) and the end-of-show beat.
@@ -146,43 +213,100 @@ const wrapperHead = `/**
  * that a page does not:
  *
  *   - every lookup is rebound to \`stage\` (the shadow-root container),
- *   - \`sleep\`/\`later\` are cancellable, so one skip unwinds the whole run,
+ *   - timers and frames are cancellable, so one skip unwinds the whole run,
  *   - \`start()\` splits the page's bootUp() into simple mode (logo only) and
  *     full mode (logo → HUD → the override phases), and never touches #app in
  *     simple mode, where that markup is not mounted at all.
  */
 function createShow(stage, options) {
   const mode = options.mode === 'full' ? 'full' : 'simple';
+  const playbackRate = Number.isFinite(options.speed) && options.speed > 0 ? options.speed : 1;
   const CANCELLED = options.cancelled;
   let cancelled = false;
   const pending = new Set();
-  let clockTimer = null, fpsTimer = null;
+  const intervals = new Set();
+  const frames = new Set();
+  const scaleMs = (ms, min) => Math.max(min, Math.round(ms / playbackRate));
+  let sleepOvershoot = 0;
+  let lastYieldAt = typeof performance !== 'undefined' ? performance.now() : 0;
+  if (stage && stage.style && typeof stage.style.setProperty === 'function') {
+    stage.style.setProperty('--dsh550c-speed', String(playbackRate));
+  }
 
-  /** Cancellable sleep: rejects with CANCELLED once the show is skipped. */
+  /** Cancellable sleep: rejects with CANCELLED once the show is skipped.
+   *  Compensates OS 15.6ms timer quantization when playbackRate > 1 so 1.5x/2x/3x
+   *  hit their true wall-clock speedup instead of stalling on short timers. */
   function sleep(ms) {
+    if (cancelled) return Promise.reject(CANCELLED);
+    if (playbackRate === 1) {
+      return new Promise((resolve, reject) => {
+        const entry = { reject: reject, timer: 0 };
+        entry.timer = setTimeout(() => {
+          pending.delete(entry);
+          if (cancelled) reject(CANCELLED); else resolve();
+        }, ms);
+        pending.add(entry);
+      });
+    }
+    const want = ms / playbackRate;
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (playbackRate > 1 && want <= sleepOvershoot && now - lastYieldAt < 16) {
+      sleepOvershoot -= want;
+      return Promise.resolve();
+    }
+    const delay = Math.max(0, Math.round(want - sleepOvershoot));
+    sleepOvershoot = Math.max(0, sleepOvershoot - want);
     return new Promise((resolve, reject) => {
-      if (cancelled) { reject(CANCELLED); return; }
+      const started = typeof performance !== 'undefined' ? performance.now() : 0;
       const entry = { reject: reject, timer: 0 };
       entry.timer = setTimeout(() => {
         pending.delete(entry);
-        if (cancelled) reject(CANCELLED); else resolve();
-      }, ms);
+        if (cancelled) { reject(CANCELLED); return; }
+        const finished = typeof performance !== 'undefined' ? performance.now() : started + delay;
+        lastYieldAt = finished;
+        if (playbackRate > 1) {
+          const actual = finished - started;
+          sleepOvershoot = Math.min(48, sleepOvershoot + Math.max(0, actual - delay));
+        }
+        resolve();
+      }, delay);
       pending.add(entry);
     });
   }
 
-  /** Cancellable setTimeout for the fire-and-forget beats (path draw-in …). */
+  /** Cancellable setTimeout for the fire-and-forget beats. */
   function later(fn, ms) {
+    if (cancelled) return;
     const entry = { reject: null, timer: 0 };
     entry.timer = setTimeout(() => {
       pending.delete(entry);
       if (!cancelled) fn();
-    }, ms);
+    }, scaleMs(ms, 0));
     pending.add(entry);
     return entry.timer;
   }
 
-  /** Skip: unwind every awaited step, then stop the intervals the show started. */
+  function repeat(fn, ms) {
+    if (cancelled) return;
+    const id = setInterval(fn, scaleMs(ms, 4));
+    intervals.add(id);
+    return id;
+  }
+
+  function stopRepeat(id) {
+    if (intervals.delete(id)) clearInterval(id);
+  }
+
+  function nextFrame(fn) {
+    if (cancelled) return;
+    const id = requestAnimationFrame(() => {
+      frames.delete(id);
+      if (!cancelled) fn();
+    });
+    frames.add(id);
+  }
+
+  /** Unwind awaits and stop updating the scene before its overlay fades. */
   function cancel() {
     if (cancelled) return;
     cancelled = true;
@@ -191,14 +315,15 @@ function createShow(stage, options) {
       if (entry.reject !== null) entry.reject(CANCELLED);
     }
     pending.clear();
-    try { stopCode(); } catch (error) { /* not started yet */ }
-    try { stopLink(); } catch (error) { /* not started yet */ }
-    if (clockTimer !== null) clearInterval(clockTimer);
-    if (fpsTimer !== null) clearInterval(fpsTimer);
+    for (const id of intervals) clearInterval(id);
+    intervals.clear();
+    for (const id of frames) cancelAnimationFrame(id);
+    frames.clear();
   }
 
   /** Run the show; resolves when it has played out, rejects when skipped. */
   async function start() {
+    if (cancelled) throw CANCELLED;
     if (booting || launched) return;
     booting = true;
     const totalMs = playBoot();
@@ -210,13 +335,13 @@ function createShow(stage, options) {
       return;
     }
     const boot = $("#boot");
+    const app = $("#app");
+    if (app !== null) app.classList.add("visible");
     if (boot !== null) {
       boot.classList.add("fade");
       await sleep(600);
       if (boot.parentNode) boot.parentNode.removeChild(boot);
     }
-    const app = $("#app");
-    if (app !== null) app.classList.add("visible");
     launched = true;
     await run();
   }
