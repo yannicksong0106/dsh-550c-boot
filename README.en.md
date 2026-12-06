@@ -1,141 +1,215 @@
+<div align="center">
+
 # dsh-550c-boot
 
-[中文](README.md) | [English](README.en.md)
+**A 550C boot intro for DeepSeek Harness, paired with an interactive three-act UEG access-permission sequence.**
 
-[![npm](https://img.shields.io/npm/v/dsh-550c-boot?style=flat-square&logo=npm&label=npm)](https://www.npmjs.com/package/dsh-550c-boot)
-[![npm downloads](https://img.shields.io/npm/dm/dsh-550c-boot?style=flat-square&label=npm%20downloads%2Fmo)](https://www.npmjs.com/package/dsh-550c-boot)
-[![npm total](https://img.shields.io/npm/dt/dsh-550c-boot?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/dsh-550c-boot)
+[简体中文](README.md) · [English](README.en.md)
+
+[![npm](https://img.shields.io/npm/v/dsh-550c-boot?style=flat-square&logo=npm&label=npm&color=d97706)](https://www.npmjs.com/package/dsh-550c-boot)
+[![npm downloads](https://img.shields.io/npm/dm/dsh-550c-boot?style=flat-square&label=downloads%2Fmo)](https://www.npmjs.com/package/dsh-550c-boot)
+[![npm total](https://img.shields.io/npm/dt/dsh-550c-boot?style=flat-square&label=total%20downloads)](https://www.npmjs.com/package/dsh-550c-boot)
 [![Stars](https://img.shields.io/github/stars/yannicksong0106/dsh-550c-boot?style=flat-square&logo=github&label=Stars)](https://github.com/yannicksong0106/dsh-550c-boot/stargazers)
 [![Forks](https://img.shields.io/github/forks/yannicksong0106/dsh-550c-boot?style=flat-square&label=Forks)](https://github.com/yannicksong0106/dsh-550c-boot/forks)
-[![Last commit](https://img.shields.io/github/last-commit/yannicksong0106/dsh-550c-boot?style=flat-square&label=last%20commit)](https://github.com/yannicksong0106/dsh-550c-boot/commits/main)
 [![License](https://img.shields.io/github/license/yannicksong0106/dsh-550c-boot?style=flat-square&label=license)](LICENSE)
 
-**A 550C boot intro for DeepSeek Harness, followed by a UEG access-permission sequence you can actually click through.**
+[Gallery](#-gallery) · [Features](#-features) · [Install](#-install) · [Settings](#-settings-overview) · [Companion Skin](#-companion-skin) · [Contract](#-developer-contract) · [Changelog](CHANGELOG.md)
 
-Open DSH and the intro plays first. After it, you are an operator working for the United Earth Government - terminals running, your ID being verified, the globe turning. Click or press `Enter` to move on, `Esc` to skip.
+<br>
 
-![Full mode: 47 nodes overwritten one by one](docs/preview-full.png)
+<img src="docs/preview-full.png" alt="Full mode: 47 nodes overwritten one by one" width="100%" />
+
+<sub>First-frame cover injected during document parsing so the stock loading card never flashes — launch DSH as a UEG operator.</sub>
+
+</div>
 
 ---
 
-## Features
+## 🖼 Gallery
 
-### 🎬 Boot intro
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/preview-simple.png" alt="Simple mode: 550C logo" width="100%" /><br>
+      <sub><b>550C Simple</b> · Iconic logo draw-in with 0.75× – 3× playback speed</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/preview-full.png" alt="Full mode: 47-node overwrite" width="100%" /><br>
+      <sub><b>550C Full</b> · 47-node overwrite sequence with U07 / U23 faults &amp; recovery</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/preview-cyan.png" alt="Cyan scheme: link monitor and authorization" width="100%" /><br>
+      <sub><b>Multi-Phosphor Schemes</b> · Amber / Green / Cyan / White + desktop caption tinting</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/preview-ueg.png" alt="UEG three-act access authorization" width="100%" /><br>
+      <sub><b>UEG 3-Act Authorization</b> · Live terminal, customizable ID card &amp; QR, rotating point-cloud globe</sub>
+    </td>
+  </tr>
+</table>
 
-- **Simple / full / off**: simple plays the original 550C logo; full continues into a 47-node overwrite, with U07 and U23's faults and recovery shown in both the matrix and the log.
-- **Skip anytime & failsafe fuse**: click anywhere or press `Esc` to skip; `?dsh-no-boot` URL query or `Shift+Esc` immediately bypasses the entire boot sequence, and hard timeouts guarantee the first-frame cover always releases cleanly
-- **No flash of the stock loader**: the host half paints the first frame while the document is still parsing, so DSH's own `HARNESS / Loading plugins...` card never shows
-- **Desktop-friendly**: while the intro plays, the three caption buttons in the window corner go transparent and take the theme's accent colour
-- **Boot music**: import local audio tracks stored directly as binary Blobs in IndexedDB (up to 200 MB per track, never crowding `localStorage`; legacy `localStorage` tracks migrate automatically). No pre-trimming required — playback automatically fades out to match the chosen intro duration
+---
 
-### 🛰️ UEG access-permission sequence
+## ✨ Features
 
-A three-act, interactive sequence that can follow the intro:
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎬 550C Boot Intro</h3>
+      <ul>
+        <li><b>Simple / Full / Off</b>: choose the iconic 550C logo or the full 47-node overwrite sequence</li>
+        <li><b>5 Speed Presets</b>: <code>0.75× / 1× / 1.5× / 2× / 3×</code> with timer-overshoot compensation &amp; scaled fade-out</li>
+        <li><b>Zero Loader Flash</b>: host-side first-frame injection hides DSH's stock loading card completely</li>
+        <li><b>Desktop Chrome Integration</b>: caption buttons go transparent and tint to match the active scheme</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🛰️ UEG 3-Act Authorization</h3>
+      <ul>
+        <li><b>Three Interactive Acts</b>: blown-out wash → five-step verification &amp; optical scan → chromatic reveal</li>
+        <li><b>Dual Themes</b>: UEG official light paperwork or dark 550C control terminal</li>
+        <li><b>Custom Operator ID Card</b>: edit name, photo, serial, clearance, issuer, validity, scope &amp; biometrics</li>
+        <li><b>Offline QR Engine</b>: encode links or decode/redraw QR images locally with zero network calls</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🔊 Bilingual Voice &amp; Ducking BGM</h3>
+      <ul>
+        <li><b>EN / ZH × Female / Male</b>: 20 bundled MiMo-V2.5-TTS clips with automatic system TTS fallback</li>
+        <li><b>200 MB IndexedDB Library</b>: binary Blob storage without crowding <code>localStorage</code> (auto-migrates legacy tracks)</li>
+        <li><b>UEG BGM + Voice Ducking</b>: smoothly attenuates BGM to 25% while narration speaks, then restores</li>
+        <li><b>Seamless Chaining</b>: same-track 550C → UEG handoff continues seamlessly; different tracks cross-fade cleanly</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🛡️ Failsafe Fuse &amp; Zero Lock-In</h3>
+      <ul>
+        <li><b>Instant Skip &amp; Bypass</b>: click or <code>Esc</code> to skip; <code>Shift+Esc</code> or <code>?dsh-no-boot</code> bypasses everything</li>
+        <li><b>Hard-Timeout Failsafe</b>: guarantees the first-frame cover always clears cleanly even under errors</li>
+        <li><b>Equal Page Election</b>: installs standalone or alongside <code>dsh-550c-skin</code> with zero code dependency</li>
+        <li><b>Built-In Update Check</b>: queries npm directly from Settings (one-click apply on Web profile)</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
-1. **Blown-out wash, then the board wipes in** - terminal, ID card and globe arrive in order
-2. **Five verification steps** - identity check, clearance, permit issued - typed out with voice-over
-3. **Chromatic reveal** - the finale collapses the screen into a single line
+### ⌨️ Controls & Emergency Bypass
 
-- Click or press `Enter` to advance, `Esc` to skip
-- **Two themes**: UEG (light, official paperwork) / 550C control terminal (dark)
-- **Make the ID card yours**: operator name, photo, serial, clearance level, issuer, validity, scope, biometrics
-- **Voice-over**: switchable between **Off / Female / Male** × **English / Chinese** (20 bundled MiMo-TTS voice clips, with automatic fallback to system TTS when unavailable)
-- **UEG Background Music**: shares the local IndexedDB library with independent toggle, track pick, volume, fade-out, and automatic **voice ducking** (smoothly attenuates BGM to 25% while narration speaks, seamless handoff when chained with the same 550C track)
-- **Autoplay**: on by default, can be switched to manual
-
-### 🎛️ Settings page
-
-A new **550C** page in Settings, with a pill-style switcher on top:
-
-| Group | What is in it |
+| Input | Action |
 | --- | --- |
-| **外观 / Look** | skin-related rows |
-| **550C 开机动画 / Boot** | intro mode, playback speed (`0.75×` / `1×` / `1.5×` / `2×` / `3×`), colour scheme, plugin updates |
-| **UEG 登录界面 / Login** | screen mode, intro → UEG chaining (`独立` / `连播`), autoplay, voice (`EN`/`ZH` × Female/Male), UEG BGM (voice ducking), ID card, preview |
-
-- **Check for updates**: reads the latest version from npm and offers a one-click update (on the desktop client it points you to Settings → Plugins instead)
-- **Preview**: play the animation without restarting
-
-### 🎨 Companion skin
-
-For a matching look, pair it with the skin from the same suite:
-
-> **[dsh-550c-skin](https://www.npmjs.com/package/dsh-550c-skin)** - repaints the whole DSH shell as a 550C console (four phosphor schemes, scan line, monospace, readout rails).
-
-The two plugins **install independently and have no code dependency**; when both are present, whichever loads first creates the 550C settings page and the other only mounts its own rows into that page's child slots.
+| **Click / `Enter`** | Advance UEG steps (autoplay on by default; toggleable to manual) |
+| **`Esc` / Click intro** | Skip the active sequence and fade audio out cleanly |
+| **`Shift + Esc`** | Bypass the entire boot / chained sequence straight into the workspace |
+| **`?dsh-no-boot`** | URL query failsafe — disables boot animations for the current load |
 
 ---
 
-## Stable contract area (cross-repo)
+## 🚀 Install
 
-`dsh-550c-boot` and `dsh-550c-skin` ship independently and never import each other. The items below are the **only** cross-repo agreements; changing one means changing both, and both repositories' `scripts/check-skin-contract.mjs` verify them verbatim / structurally. Everything else is free to refactor.
+### In DSH (Recommended)
 
-### 1. Page coordination protocol
+Open **Settings → Plugins → Install**:
 
-Both packages carry a byte-identical copy of `src/page-contract.js` (the checker compares a normalised sha).
+```text
+dsh-550c-boot@latest
+```
 
-- Public coordinator object: `window.__dsh550cSettingsPage = { owner, claimants }`
-- **Whoever loads first creates** the `settings.section` page (id `550c`); the later one does not steal it and only mounts rows into the slots below
-- The page is always registered through `ctx.slots.inject('settings.section', …)`: when the slot is not declared yet the callback simply waits — no timers
-- The **first claimant after `settings.section` is declared becomes the owner**
-- When the **owner is released** (disposer / plugin teardown / runtime unload), a surviving claimant **re-elects and rebuilds the page immediately**, so the entry never stays blank
-- Two plugins claiming at once: JavaScript is single-threaded, so first come first served
-- **Repeat apply / hot reload is idempotent**: re-claiming refreshes the same entry in place; registering the same id goes through `dsh550cSafeRegister` and **never throws**
+Restart the client after installation.
 
-### 2. The three stable slots
-
-| slot | group | who mounts into it |
-| --- | --- | --- |
-| `settings.550c.item` | Look | skin (band 10..59); boot only places a ≥90 fallback row |
-| `settings.550c.anim.550c` | 550C intro | boot (band 50..89) |
-| `settings.550c.anim.ueg` | UEG login | boot (band 50..89) |
-
-Third-party plugins may mount their own rows into these three slots. There is no orbit slot.
-
-### 3. Other public symbols
-
-| symbol | owner | meaning |
-| --- | --- | --- |
-| `splashPlayed` | boot | a flag on `window.__dsh550cState`: whether this page already auto-played the intro, so a client re-render does not replay it |
-| `--dsh-550c-*` | skin | the skin's published CSS custom properties (selection / code / diff / error / scan line, …) |
-| `__dsh550cSkinVersion` | skin | the installed version injected by the host half; the only signal boot reads to decide whether the skin is present |
-
-The page shell (tabs / tablist / tab / tabpanel / summary / pill switcher) and the child slot declarations are deliberately duplicated in both packages, and pinned by the cross-repo tests so they cannot drift.
-
----
-
-## Install
+### Via CLI
 
 ```bash
 npm i dsh-550c-boot
 ```
 
-Or inside DSH: **Settings → Plugins → install** `dsh-550c-boot@latest`, then restart the client.
+---
+
+## 🎛️ Settings Overview
+
+Adds a sticky pill-tabbed **550C** page in Settings with live preview:
+
+| Tab | Controls |
+| --- | --- |
+| **外观 (Look)** | Companion skin controls (shows a lightweight pointer if skin is not installed) |
+| **550C 开机动画 (Boot)** | Intro mode (`simple` / `full` / `off`), playback speed (`0.75×` – `3×`), colour scheme, boot music library &amp; fade, preview &amp; update check |
+| **UEG 登录界面 (Login)** | Screen mode (`off` / `UEG` / `550C`), playback chaining (`独立` / `连播`), autoplay, voice (`Off / Female / Male` × `EN / ZH`), UEG BGM with voice ducking, ID card &amp; QR editor, preview |
+
+> [!TIP]
+> By default, the 550C intro and UEG sequence are **mutually exclusive** (UEG takes priority when enabled). Switch **播放衔接 (Playback chaining)** under the UEG tab to **连播 (Chain)** for seamless `550C intro → UEG` playback.
 
 ---
 
-## Usage
+## 🎨 Companion Skin
 
-```
-Settings → 550C
- ├─ 550C 开机动画   pick a mode (simple / full / off), then preview
-  └─ UEG 登录界面    pick the screen, autoplay, voice, edit the ID card, hit Preview
-```
+Pair it with the matching console theme from the same suite:
 
-> By default, the intro and UEG sequence are **mutually exclusive** (UEG brings its own three acts). To play the full sequence back-to-back, switch **播放衔接 (Playback chaining)** under the UEG tab to **连播 (Chain)** for `550C intro → UEG` handoff (`Shift+Esc` bypasses the whole chain straight into the workspace).
-
----
-
-## Known limitations
-
-- **Bundled Female / Male voice-over**: off by default; preloads only the selected voice pack when enabled, falling back to system TTS when unavailable
-- **No self-update on the desktop client** (the desktop profile is managed exclusively by the app) - the update check points you to Settings → Plugins
-- **Boot & UEG music lives in local IndexedDB** (up to 200 MB per track) and does not sync across devices; standalone UEG uses its own UEG BGM setting (with automatic voice ducking to 25%), and chained mode hands off seamlessly when both sides share the same track
+<table>
+  <tr>
+    <td>
+      <b><a href="https://github.com/yannicksong0106/dsh-550c-skin">dsh-550c-skin</a></b>
+      &nbsp;·&nbsp;
+      <a href="https://www.npmjs.com/package/dsh-550c-skin">npm</a><br>
+      Repaints the entire DeepSeek Harness shell as a 550C console: five WCAG-AA calibrated palettes (White / Amber / Green / Cyan / Paper), CRT scan lines &amp; vignette, decoupled prose typography, and a live right-sidebar point-cloud globe &amp; 16-core telemetry dashboard.<br>
+      <sub>Both plugins install independently with zero code dependency; whichever loads first creates the shared 550C settings page.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## License and credits
+## 📌 Known Limitations
 
-MIT © [Ziyang Song](https://github.com/yannicksong0106)
+- **Bundled voice clips**: off by default; preloads only the selected language/voice pack when enabled, falling back to system TTS if unavailable.
+- **Desktop self-update**: the desktop app manages its own profile exclusively — the update check guides you to **Settings → Plugins**.
+- **Local IndexedDB music library**: stored locally (up to 200 MB/track) and does not sync across devices; standalone UEG uses its own UEG BGM setting (with automatic 25% voice ducking), while chained mode hands off seamlessly when both sides share the same track.
 
-The original 550C intro animation and HTML came from **[Voidpocket](https://github.com/Voidpocket)**; the plugin, the port and the UEG sequence are by **Ziyang Song**. See [CREDITS.md](CREDITS.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+---
+
+## 🧩 Developer Contract
+
+<details>
+<summary><b>Expand cross-repo stable contract (dsh-550c-boot ↔ dsh-550c-skin)</b></summary>
+
+`dsh-550c-boot` and `dsh-550c-skin` ship independently and never import each other. The three agreements below are verified across both repositories by `scripts/check-skin-contract.mjs`; everything else is free to refactor.
+
+### 1. Page coordination protocol
+
+Both packages carry a byte-identical copy of `src/page-contract.js`:
+
+- Coordinator object: `window.__dsh550cSettingsPage = { owner, claimants }`
+- **First loader owns** the `settings.section` page (`id: 550c`); later loaders mount only into child slots
+- Registered via `ctx.slots.inject('settings.section', …)` with zero polling timers
+- When the **owner unloads**, a surviving claimant **re-elects and rebuilds the page immediately**
+- **Idempotent**: repeated claims refresh in place; duplicate IDs pass through `dsh550cSafeRegister` and never throw
+
+### 2. Three stable slots
+
+| slot | group | owner &amp; order band |
+| --- | --- | --- |
+| `settings.550c.item` | Look | skin (`10..59`); boot fallback only (`≥90`) |
+| `settings.550c.anim.550c` | 550C intro | boot (`50..89`) |
+| `settings.550c.anim.ueg` | UEG login | boot (`50..89`) |
+
+Third-party plugins may mount into these three slots. There is no orbit slot.
+
+### 3. Public symbols
+
+| symbol | owner | purpose |
+| --- | --- | --- |
+| `splashPlayed` | boot | Flag on `window.__dsh550cState` preventing replay on client re-render |
+| `--dsh-550c-*` | skin | Published public CSS custom properties (surfaces, text, code, diff, error, scan line, fonts) |
+| `__dsh550cSkinVersion` | skin | Installed skin version injected by host; sole signal boot reads |
+
+</details>
+
+---
+
+<div align="center">
+
+MIT © [Ziyang Song](https://github.com/yannicksong0106) · Original 550C intro HTML by [Voidpocket](https://github.com/Voidpocket) · See [CREDITS.md](CREDITS.md) &amp; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+</div>
