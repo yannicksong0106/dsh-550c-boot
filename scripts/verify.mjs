@@ -153,37 +153,38 @@ function runStaticChecks() {
     }
   }
 
-  /* ② 容量上限：写死的硬约束，改了要有人知道 */
+  /* ② 容量上限：0.6.0 起改走 IndexedDB Blob 存储，单曲与曲库统一 200 MB 上限 */
   check(
-    '单曲上限 3MB',
-    /const BGM_SINGLE_MAX_BYTES = 3 \* 1024 \* 1024/.test(bundle),
-    'bundle 里没有 BGM_SINGLE_MAX_BYTES = 3 * 1024 * 1024',
+    '曲库基准上限 200MB（IndexedDB）',
+    /const BGM_CAP_BYTES = 200 \* 1024 \* 1024/.test(bundle),
+    'bundle 里没有 BGM_CAP_BYTES = 200 * 1024 * 1024',
   )
   check(
-    '曲库总上限 3MB',
-    /const BGM_TOTAL_MAX_BYTES = 3 \* 1024 \* 1024/.test(bundle),
-    'bundle 里没有 BGM_TOTAL_MAX_BYTES = 3 * 1024 * 1024',
+    '单曲上限别名保持同步',
+    /const BGM_SINGLE_MAX_BYTES = BGM_CAP_BYTES/.test(bundle),
+    'bundle 里没有 BGM_SINGLE_MAX_BYTES = BGM_CAP_BYTES',
   )
-  // 曲库总上限必须真的装得进浏览器配额：base64 字符串在 localStorage 里是
-  // UTF-16，一个字符两个字节，所以真实占用是原始字节的 8/3，不是 4/3。
-  // 实测 Chrome 配额 5,177,344 个字符（79 个 64KB 块 = 9.88 MiB 的 UTF-16）。
-  // 上限调到 6MB 的话，浏览器会先抛 QuotaExceededError，"曲库已满"那句话
-  // 永远轮不到说 —— 所以这条断言专门盯着它。
-  const QUOTA_CHARS = 5177344
-  const RESERVED_CHARS = 524288
-  const totalChars = Math.ceil((3 * 1024 * 1024) / 3) * 4
   check(
-    '曲库总上限装得进配额（还给 DSH 留 1MB）',
-    totalChars <= QUOTA_CHARS - RESERVED_CHARS,
-    '3MB 原始音频要 ' + String(totalChars) + ' 个字符，配额只有 ' + String(QUOTA_CHARS) + '，留不出 ' + String(RESERVED_CHARS) + ' 个给 DSH',
+    '曲库总上限别名保持同步',
+    /const BGM_TOTAL_MAX_BYTES = BGM_CAP_BYTES/.test(bundle),
+    'bundle 里没有 BGM_TOTAL_MAX_BYTES = BGM_CAP_BYTES',
+  )
+  check(
+    'IndexedDB 库名与旧版 localStorage 迁移标记未被改名',
+    /const BGM_DB_NAME = 'dsh-550c-boot'/.test(bundle) &&
+      /const BGM_STORE_NAME = 'bgm'/.test(bundle) &&
+      bundle.includes("'dsh-550c-boot:bgm:migrated'"),
+    'bundle 里缺少 IndexedDB 稳定库名或迁移标记',
   )
 
-  /* ③ 渐弱接线：片头唯一的收口 finish() 必须真的去调淡出 */
-  const finishSource = extractFunction(bundle, 'const finish = () =>')
+  /* ③ 渐弱与连播交接接线：片头唯一的收口 record.finish() 必须接上淡出或连播移交 */
+  const finishSource = extractFunction(bundle, 'record.finish = (reason) =>')
   check(
-    'finish() 里接了渐弱',
-    finishSource !== null && finishSource.includes('fadeOutBootMusic('),
-    'finish() 没有调 fadeOutBootMusic()',
+    'record.finish() 里接了渐弱与连播移交',
+    finishSource !== null &&
+      finishSource.includes('fadeOutBootMusic(') &&
+      finishSource.includes('handoffBootMusicToUeg('),
+    'record.finish() 缺少 fadeOutBootMusic() 或 handoffBootMusicToUeg()',
   )
   const fadeSource = extractFunction(bundle, 'function fadeOutBootMusic')
   check(
@@ -202,15 +203,17 @@ function runStaticChecks() {
     'bundle 里没有 audio.loop = false',
   )
 
-  /* ④ UEG 档让位：UEG 自带男声配音，两个一起响会撞 */
+  /* ④ UEG 独立档让位：未开连播时 UEG 独占声景，550C 开机音乐自动让位 */
   const uegSource = extractFunction(bundle, 'function isUegLoginScreen')
   check(
-    'UEG 档不放开机音乐',
-    uegSource !== null && uegSource.includes("=== 'ueg'"),
-    'isUegLoginScreen 没有判 UEG 档',
+    'UEG 独立档不放 550C 开机音乐（连播模式下放行）',
+    uegSource !== null &&
+      uegSource.includes("readLoginScreen() !== 'ueg'") &&
+      uegSource.includes("readLoginChain() === 'on'"),
+    'isUegLoginScreen 未正确区分 UEG 独立档与连播模式',
   )
 
-  /* ⑤ 存储键：规格里定死的六个键，一个都不能改名 */
+  /* ⑤ 存储键：550C / UEG / 连播三组背景音乐存储键 */
   const keys = [
     'dsh-550c-boot:bgm:index',
     'dsh-550c-boot:bgm:data:',
@@ -218,6 +221,12 @@ function runStaticChecks() {
     'dsh-550c-boot:bgm:enabled',
     'dsh-550c-boot:bgm:volume',
     'dsh-550c-boot:bgm:fade',
+    'dsh-550c-boot:ueg-bgm:enabled',
+    'dsh-550c-boot:ueg-bgm:current',
+    'dsh-550c-boot:ueg-bgm:duck',
+    'dsh-550c-boot:chain-bgm:enabled',
+    'dsh-550c-boot:chain-bgm:current',
+    'dsh-550c-boot:chain-bgm:duck',
   ]
   for (const key of keys) {
     check('存储键 ' + key, bundle.includes("'" + key + "'"), 'bundle 里没有这个键')
