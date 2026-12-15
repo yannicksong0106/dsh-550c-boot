@@ -201,6 +201,9 @@
       var uegMusic = renderer(rows['boot-550c-ueg-music'])
       report.uegMusic = describe(uegMusic.draw())
       delete report.uegMusic._checkButton
+      var chainMusic = renderer(rows['boot-550c-chain-music'])
+      report.chainMusic = describe(chainMusic.draw())
+      delete report.chainMusic._checkButton
       // 开机音乐是一整块组件（曲库列表要纵向空间），所以它不像别的行那样
       // 只有一段标题加一行按钮：开关、导入按钮、音量与淡出滑杆、曲库都在同一块里。
       var music = renderer(rows['boot-550c-music'])

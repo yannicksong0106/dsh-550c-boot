@@ -23,6 +23,20 @@ function mountUegCinema() {
     firstFrameGuard.timeout()
   }, UEG_FIRST_FRAME_TIMEOUT_MS)
   const clearFailTimer = () => window.clearTimeout(failTimer)
+  let uegReady = false
+  const readyListeners = []
+  const notifyReady = () => {
+    if (uegReady) return
+    uegReady = true
+    while (readyListeners.length > 0) {
+      const listener = readyListeners.shift()
+      try {
+        listener()
+      } catch (error) {
+        /* 回调异常不影响 UEG 自身 */
+      }
+    }
+  }
   // 路由不存在（route 404）时 iframe 一样画不出来：先探测，探测失败立刻释放，
   // 不让用户对着宿主黑帧等到 12 秒。
   try {
@@ -30,6 +44,7 @@ function mountUegCinema() {
       if (verdict === 'missing') {
         clearFailTimer()
         firstFrameGuard.routeMissing()
+        notifyReady()
       }
     })
   } catch (error) {
@@ -89,18 +104,22 @@ function mountUegCinema() {
       /* 窗口还没就绪，等它来要 */
     }
     firstFrameGuard.load()
+    notifyReady()
   }, { once: true })
   // iframe 自己报错（404 / 跨域被拦 / 文档损坏）：不能等 4 秒，立刻放掉宿主首帧。
   inner.addEventListener('error', () => {
     clearFailTimer()
     firstFrameGuard.error()
+    notifyReady()
   }, { once: true })
   inner.setAttribute('title', 'UEG 访问终端')
-  inner.style.cssText = 'width:100%;height:100%;border:0;display:block'
+  inner.setAttribute('allowtransparency', 'true')
+  inner.style.cssText = 'width:100%;height:100%;border:0;display:block;background:#05060a;color-scheme:dark'
   frame.appendChild(inner)
   document.body.appendChild(frame)
 
   let uegAudioClosed = false
+  let uegDissolved = false
   const closeUegMusic = (overrideMs) => {
     if (uegAudioClosed) return
     uegAudioClosed = true
@@ -109,6 +128,7 @@ function mountUegCinema() {
 
   const dismiss = () => {
     clearFailTimer()
+    notifyReady()
     closeUegMusic(pluginTornDown ? 120 : 380)
     // teardown：iframe 被摘掉（插件禁用 / 收场）时首帧必须已经放掉。
     firstFrameGuard.teardown()
@@ -121,6 +141,13 @@ function mountUegCinema() {
       captionDispose = null
     }
     window.removeEventListener('message', onMessage)
+    if (uegDissolved) {
+      // 终幕全屏粒子消散已把整屏揭透，直接干脆卸载外壳，不再拖 650ms 二次淡出
+      frame.style.transition = 'opacity 140ms ease'
+      frame.style.opacity = '0'
+      window.setTimeout(() => frame.remove(), 160)
+      return
+    }
     frame.style.opacity = '0'
     window.setTimeout(() => frame.remove(), 700)
     // 这里【刻意不清空 liveLogin】，理由见文件头第 ③ 条。
@@ -150,6 +177,25 @@ function mountUegCinema() {
     }
     if (event.data === 'ueg:skip') {
       closeUegMusic(380)
+      return
+    }
+    if (event.data === 'ueg:finale-ready') {
+      // 终幕启动阶段提前把外壳与 iframe 底色切到透明（iframe 内 .stage 仍有暗幕遮挡，此时不漏底），
+      // 必须保持 inner.style.colorScheme = 'dark' 与 ueg.html 内 <meta name="color-scheme" content="dark"> 一致，
+      // 否则 Chromium/Electron 会因色域不匹配强制刷一层纯白不透明底色，导致破幕划过变白屏！
+      frame.style.background = 'transparent'
+      inner.style.background = 'transparent'
+      inner.style.colorScheme = 'dark'
+      return
+    }
+    if (event.data === 'ueg:dissolve-start') {
+      // 终幕流浪地球左至右破幕消散开始：锁定色域一致为 dark 以保证 iframe 100% 真透明，
+      // 撤掉事件拦截让下方实时 DSH 对话页面顺着破碎晶面与飞掠的地球同步浮现。
+      uegDissolved = true
+      frame.style.background = 'transparent'
+      frame.style.pointerEvents = 'none'
+      inner.style.background = 'transparent'
+      inner.style.colorScheme = 'dark'
       return
     }
     if (event.data === 'ueg:done') {
@@ -192,7 +238,18 @@ function mountUegCinema() {
     }
   }
 
-  const record = { dispose: dismiss, dismiss: dismiss }
+  const record = {
+    dispose: dismiss,
+    dismiss: dismiss,
+    whenReady: (listener) => {
+      if (typeof listener !== 'function') return
+      if (uegReady) {
+        listener()
+        return
+      }
+      readyListeners.push(listener)
+    },
+  }
   window.addEventListener('message', onMessage)
   liveLogin = record
   if (typeof startUegMusic === 'function') startUegMusic()

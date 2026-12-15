@@ -330,7 +330,7 @@ const EXPECT = {
   'settings rows · rendered text': {
     // 末尾的 550c 是设置页本身：页面归 boot 声明（皮肤只往子插槽加行），
     // 而且声明是同步的 —— 这条断言顺带看着「页面确实注册上了」。
-    'rows.ids': 'boot-550c-sec-main,boot-550c,boot-550c-speed,boot-550c-scheme,boot-550c-sec-music,boot-550c-music,boot-550c-sec-sys,boot-550c-update,boot-550c-skin-promo,boot-550c-login,boot-550c-sec-ueg-music,boot-550c-ueg-music,boot-550c-skin-promo-look,550c',
+    'rows.ids': 'boot-550c-sec-main,boot-550c,boot-550c-speed,boot-550c-scheme,boot-550c-sec-music,boot-550c-music,boot-550c-sec-sys,boot-550c-update,boot-550c-skin-promo,boot-550c-login,boot-550c-sec-ueg-music,boot-550c-ueg-music,boot-550c-sec-chain-music,boot-550c-chain-music,boot-550c-skin-promo-look,550c',
     'rows.orbitIsolated': true,
     'rows.mode.title': '550C 开机动画',
     'rows.mode.desc': '启动时播放 550C 片头；完整模式可用点击或 Esc 跳过。',
@@ -346,6 +346,8 @@ const EXPECT = {
     'rows.login.buttons': '关闭,UEG,预览,自动,手动,独立,连播,关闭,女声,男声,英文,中文,生成,清除',
     'rows.uegMusic.title': 'UEG 背景音乐',
     'rows.uegMusic.buttons': '关闭,开启,自动压低,保持原音量,导入音频',
+    'rows.chainMusic.title': '连播背景音乐',
+    'rows.chainMusic.buttons': '关闭,开启,自动压低,保持原音量,导入音频',
     'rows.versionIdle.desc': /^当前 v\d+\.\d+\.\d+，从 npm 查询最新版本。$/,
     'rows.versionIdle.buttons': '检查更新',
     'rows.versionCurrent.note': /^已是最新 v\d+\.\d+\.\d+。打开 npm 页面$/,

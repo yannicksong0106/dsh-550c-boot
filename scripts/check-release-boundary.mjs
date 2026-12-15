@@ -47,6 +47,7 @@ const PREVIEW_FILES = [
   'preview/assets/ueg-land.js',
   'preview/assets/ueg-seal-white.png',
   'preview/assets/ueg-lockup-white.png',
+  'preview/assets/wandering-earth.webm',
   ...UEG_VOICE_FILES,
 ]
 const ALLOWED_FILES = [
@@ -69,6 +70,7 @@ const REQUIRED_PACKED = [
   'preview/assets/ueg-land.js',
   'preview/assets/ueg-seal-white.png',
   'preview/assets/ueg-lockup-white.png',
+  'preview/assets/wandering-earth.webm',
   ...UEG_VOICE_FILES,
   'CREDITS.md',
   'THIRD_PARTY_NOTICES.md',

@@ -290,6 +290,12 @@ function loadMusicRaceEnv() {
         writeUegBgmCurrent,
         writeUegBgmVolume,
         writeUegBgmDuck,
+        writeChainBgmEnabled,
+        writeChainBgmCurrent,
+        writeChainBgmVolume,
+        writeChainBgmFade,
+        writeChainBgmDuck,
+        writeBgmEnabled,
         previewBgm,
         stopBgm,
         stopBgmImmediate,
@@ -467,4 +473,71 @@ test('UEG BGM pauses when hidden and resumes cleanly when visible again', async 
   assert.equal(audio.paused, true)
   api.pauseUegMusicForHidden(false)
   assert.equal(audio.paused, false)
+})
+
+test('Chain BGM spans 550C -> UEG uninterrupted, skips 550C fade, ducks on UEG voice, and does not hijack preview', async () => {
+  const { api, played, pendingReads, timers } = loadMusicRaceEnv()
+  api.setLogin('ueg', 'on')
+  // Turn OFF standalone 550C & UEG BGMs; enable ONLY dedicated Chain BGM on t2
+  api.writeBgmEnabled(false)
+  api.writeUegBgmEnabled(false)
+  api.writeChainBgmEnabled(true)
+  api.writeChainBgmCurrent('t2')
+  api.writeChainBgmVolume(0.55)
+  api.writeChainBgmFade(1800)
+  api.writeChainBgmDuck('on')
+
+  // 1. Real chain boot starts Chain BGM with kind='chain'
+  api.startBootMusic(false)
+  assert.equal(pendingReads.length, 1)
+  assert.equal(pendingReads[0].id, 't2')
+  // scheduleBootFade during pending Chain BGM must be a no-op
+  api.scheduleBootFade(4000)
+  assert.equal(api.getBootFadeTimer(), null)
+
+  pendingReads[0].resolve(new Blob(['chain-ost'], { type: 'audio/mpeg' }))
+  await new Promise((r) => setImmediate(r))
+  assert.equal(played.length, 1)
+  assert.equal(api.getPlayer().kind, 'chain')
+  assert.equal(api.getPlayer().trackId, 't2')
+
+  // scheduleBootFade after Chain BGM started is still a no-op
+  api.scheduleBootFade(4000)
+  assert.equal(api.getBootFadeTimer(), null)
+
+  // 2. Handoff from 550C to UEG keeps the EXACT same Audio instance without re-reading IDB
+  assert.equal(api.canHandoffBootToUegMusic(), true)
+  api.handoffBootMusicToUeg()
+  api.startUegMusic()
+  assert.equal(pendingReads.length, 1, 'chain handoff must not re-read IndexedDB')
+  assert.equal(played.length, 1, 'chain handoff must not restart Audio')
+  assert.equal(api.getPlayer().kind, 'chain')
+
+  // 3. UEG voice ducking + visibility pause work seamlessly on kind='chain'
+  api.duckUegMusic(true)
+  assert.equal(api.getPlayer().ducked, true)
+  api.duckUegMusic(false)
+  const release = timers.find((t) => !t.cleared && t.delay === 120)
+  assert.ok(release)
+  release.fn()
+  assert.equal(api.getPlayer().ducked, false)
+
+  api.pauseUegMusicForHidden(true)
+  assert.equal(played[0].paused, true)
+  api.pauseUegMusicForHidden(false)
+  assert.equal(played[0].paused, false)
+
+  // 4. UEG end fades out the Chain BGM
+  api.fadeOutUegMusic()
+  assert.equal(api.getPlayer().fading, true)
+
+  // 5. Settings preview (isPreview=true) must NOT trigger Chain BGM
+  const prevEnv = loadMusicRaceEnv()
+  prevEnv.api.setLogin('ueg', 'on')
+  prevEnv.api.writeBgmEnabled(true)
+  prevEnv.api.writeChainBgmEnabled(true)
+  prevEnv.api.writeChainBgmCurrent('t2')
+  prevEnv.api.startBootMusic(true)
+  assert.equal(prevEnv.pendingReads.length, 1)
+  assert.equal(prevEnv.pendingReads[0].id, 't1', '550C preview must play 550C track, not Chain track')
 })

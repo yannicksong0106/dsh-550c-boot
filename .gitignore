@@ -31,3 +31,7 @@ dsh-plugins/
 *.drawai.media/
 pilot-*.mp4
 labs/
+
+# Blender 源文件（仅本地保留，发布只打包渲染后的 webm 资产）
+*.blend
+*.blend1

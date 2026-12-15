@@ -50,6 +50,14 @@ const UEG_BGM_DUCK_DOWN_MS = 160
 const UEG_BGM_DUCK_UP_MS = 380
 const UEG_BGM_DUCK_RELEASE_DELAY_MS = 120
 const UEG_BGM_FADE_IN_MS = 320
+/* 连播模式自定义音频（550C → UEG 全程贯通配乐）：复用同一 IndexedDB 曲库，
+   开启且处于连播模式时覆盖 550C / UEG 各自配乐，从 550C 首帧一直播到 UEG 收尾并支持人声闪避。 */
+const CHAIN_BGM_ENABLED_KEY = 'dsh-550c-boot:chain-bgm:enabled'
+const CHAIN_BGM_CURRENT_KEY = 'dsh-550c-boot:chain-bgm:current'
+const CHAIN_BGM_VOLUME_KEY = 'dsh-550c-boot:chain-bgm:volume'
+const CHAIN_BGM_FADE_KEY = 'dsh-550c-boot:chain-bgm:fade'
+const CHAIN_BGM_DUCK_KEY = 'dsh-550c-boot:chain-bgm:duck'
+const CHAIN_BGM_DEFAULT_VOLUME = 0.55
 
 /**
  * 曲库容量上限（原始字节）：200 MB。
@@ -374,6 +382,106 @@ function readUegBgmDuck() {
 function writeUegBgmDuck(value) {
   try {
     window.localStorage.setItem(UEG_BGM_DUCK_KEY, value === 'off' ? 'off' : 'on')
+  } catch (error) {
+    /* private mode */
+  }
+}
+
+/* ── 连播模式背景音乐偏好读写 ───────────────────────────────────────────── */
+
+function readChainBgmEnabled() {
+  try {
+    return window.localStorage.getItem(CHAIN_BGM_ENABLED_KEY) === '1'
+  } catch (error) {
+    return false
+  }
+}
+
+function writeChainBgmEnabled(on) {
+  try {
+    window.localStorage.setItem(CHAIN_BGM_ENABLED_KEY, on ? '1' : '0')
+  } catch (error) {
+    /* private mode */
+  }
+}
+
+function readChainBgmCurrent() {
+  try {
+    const raw = window.localStorage.getItem(CHAIN_BGM_CURRENT_KEY)
+    if (raw !== null && raw !== '') return raw
+  } catch (error) {
+    /* fallback below */
+  }
+  const fallback = readBgmCurrent()
+  if (fallback !== '') return fallback
+  const first = readBgmIndex()[0]
+  return first ? first.id : ''
+}
+
+function writeChainBgmCurrent(id) {
+  try {
+    window.localStorage.setItem(CHAIN_BGM_CURRENT_KEY, id)
+  } catch (error) {
+    /* private mode */
+  }
+}
+
+function readChainBgmVolume() {
+  try {
+    const raw = window.localStorage.getItem(CHAIN_BGM_VOLUME_KEY)
+    if (raw === null || raw === '') return CHAIN_BGM_DEFAULT_VOLUME
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return CHAIN_BGM_DEFAULT_VOLUME
+    return Math.min(1, Math.max(0, value))
+  } catch (error) {
+    return CHAIN_BGM_DEFAULT_VOLUME
+  }
+}
+
+function writeChainBgmVolume(value) {
+  try {
+    window.localStorage.setItem(CHAIN_BGM_VOLUME_KEY, String(value))
+  } catch (error) {
+    /* private mode */
+  }
+}
+
+function readChainBgmFade() {
+  try {
+    const raw = window.localStorage.getItem(CHAIN_BGM_FADE_KEY)
+    if (raw === null || raw === '') return BGM_DEFAULT_FADE_MS
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return BGM_DEFAULT_FADE_MS
+    const ms = value > 0 && value <= 10 ? value * 1000 : value
+    if (ms <= 0) return BGM_DEFAULT_FADE_MS
+    return Math.min(BGM_FADE_MAX_MS, Math.max(BGM_FADE_MIN_MS, ms))
+  } catch (error) {
+    return BGM_DEFAULT_FADE_MS
+  }
+}
+
+function writeChainBgmFade(value) {
+  try {
+    const raw = Number(value)
+    const ms = Number.isFinite(raw) && raw > 0 && raw <= 10 ? raw * 1000 : raw
+    const safe = Math.min(BGM_FADE_MAX_MS, Math.max(BGM_FADE_MIN_MS, Number.isFinite(ms) ? ms : BGM_DEFAULT_FADE_MS))
+    window.localStorage.setItem(CHAIN_BGM_FADE_KEY, String(safe))
+  } catch (error) {
+    console.error('[dsh-550c-boot] 连播淡出时长写入失败', error)
+  }
+}
+
+function readChainBgmDuck() {
+  try {
+    return window.localStorage.getItem(CHAIN_BGM_DUCK_KEY) === 'off' ? 'off' : 'on'
+  } catch (error) {
+    return 'on'
+  }
+}
+
+function writeChainBgmDuck(value) {
+  try {
+    window.localStorage.setItem(CHAIN_BGM_DUCK_KEY, value === 'off' ? 'off' : 'on')
   } catch (error) {
     /* private mode */
   }
@@ -715,7 +823,8 @@ function playBgmTrack(track, blob, kind, options) {
   // 只播一遍，绝不循环。
   audio.loop = false
   const baseVolume = typeof opts.volume === 'number' ? Math.min(1, Math.max(0, opts.volume)) : readBgmVolume()
-  const initialDuck = kind === 'ueg' && uegVoiceSpeaking && readUegBgmDuck() === 'on'
+  const duckOn = kind === 'chain' ? readChainBgmDuck() === 'on' : readUegBgmDuck() === 'on'
+  const initialDuck = (kind === 'ueg' || kind === 'chain') && uegVoiceSpeaking && duckOn
   const targetVolume = initialDuck ? baseVolume * UEG_BGM_DUCK_FACTOR : baseVolume
   const fadeInMs = typeof opts.fadeInMs === 'number' && opts.fadeInMs > 0 ? opts.fadeInMs : 0
   const startVolume = fadeInMs > 0 ? Math.min(targetVolume, 0.001) : targetVolume
@@ -759,8 +868,8 @@ function playBgmTrack(track, blob, kind, options) {
     if (started !== undefined && typeof started.catch === 'function') {
       started.catch((error) => {
         if (bgmPlayer.audio !== audio) return
-        // UEG 遇浏览器自动播放拦截（NotAllowedError）：挂起等待用户首次点击再补播，不报错。
-        if (kind === 'ueg' && error && error.name === 'NotAllowedError' && typeof opts.onBlocked === 'function') {
+        // UEG / 连播遇浏览器自动播放拦截（NotAllowedError）：挂起等待用户首次点击再补播，不报错。
+        if ((kind === 'ueg' || kind === 'chain') && error && error.name === 'NotAllowedError' && typeof opts.onBlocked === 'function') {
           opts.onBlocked(startPlayback)
           return
         }
@@ -828,6 +937,8 @@ function stopBgmNow() {
   bgmPlayer.fading = false
   bgmPlayer.ducked = false
   bgmPlayer.hiddenPaused = false
+  chainBgmActiveEpoch = 0
+  chainHandedToUeg = false
   if (bgmPlayer.fadeTimer !== null) {
     window.clearTimeout(bgmPlayer.fadeTimer)
     bgmPlayer.fadeTimer = null
@@ -889,6 +1000,36 @@ function stopBgmNow() {
 let bgmPlayEpoch = 0
 /** 在途的开机淡出排程：scheduleBootFade 早于 Blob 读完时暂存，起播瞬间立刻补挂。 */
 let pendingBootFade = null
+/** 当前处于连播模式全程配乐的代次号（>0 时不按 550C 片头时长提前截断，由 UEG 接管收尾）。 */
+let chainBgmActiveEpoch = 0
+/** 连播音频是否已移交给 UEG 接管（供 2 秒交接兜底计时器判断是否超时）。 */
+let chainHandedToUeg = false
+
+/** 当前是否处于「550C → UEG 连播」设置组合。 */
+function isChainBootScenario() {
+  try {
+    if (typeof readLoginScreen !== 'function' || readLoginScreen() !== 'ueg') return false
+    if (typeof readLoginChain !== 'function' || readLoginChain() !== 'on') return false
+    return true
+  } catch (error) {
+    return false
+  }
+}
+
+/** 当前生效的连播模式背景曲目。 */
+function currentChainBgmTrack() {
+  const id = readChainBgmCurrent()
+  if (id === '') return null
+  const found = readBgmIndex().find((item) => item.id === id)
+  return found === undefined ? null : found
+}
+
+/** 是否启用了连播模式专属配乐（设置页单独预览 550C 时绝不抢用连播音轨）。 */
+function shouldUseChainBgm(isPreview) {
+  if (isPreview === true) return false
+  if (!isChainBootScenario()) return false
+  return readChainBgmEnabled() && currentChainBgmTrack() !== null
+}
 
 /** UEG 独占开场（未开连播）时自带独立声景与配音，开机音乐自动让位避免撞声。 */
 function isUegLoginScreen() {
@@ -902,32 +1043,55 @@ function isUegLoginScreen() {
 }
 
 /**
- * 开机配乐：片头一开始就放。只播一遍，片头结束由 finish() 收。
+ * 开机配乐：片头一开始就放。
+ *   · 若当前是真实连播启动且开启了「连播背景音乐」→ 播连播专属音轨（kind = 'chain'），
+ *     全程贯通 550C → UEG，不按 550C 片头时长提前淡出，由 UEG 接管人声闪避与片尾收尾。
+ *   · 否则按 550C 自己的开机音乐播放，片头结束由 finish() 收。
  *
  * 整个函数吞掉自己的异常：音乐是配菜，片头是主菜 ——
  * 配菜出问题绝不能把主菜带下去。
  */
-function startBootMusic() {
+function startBootMusic(isPreview) {
   try {
-    if (!readBgmEnabled()) return
     if (isUegLoginScreen()) return
-    const track = currentBgmTrack()
+    const useChain = shouldUseChainBgm(isPreview)
+    if (!useChain && !readBgmEnabled()) return
+    const track = useChain ? currentChainBgmTrack() : currentBgmTrack()
     if (track === null) return
     const epoch = ++bgmPlayEpoch
     pendingBootFade = null
+    chainBgmActiveEpoch = useChain ? epoch : 0
+    chainHandedToUeg = false
     // 读 Blob 是异步的；片头不等音乐，但也不能因为「还没读出来」就永远静默。
     readBgmBlob(track.id).then((blob) => {
-      // 读回来时片头可能已收口/跳过/被新请求顶掉：任何一条成立都绝不漏音。
+      // 读回来时片头可能已收口/跳过/被新请求顶掉：
+      // 普通 boot 只要 liveOverlay.finished 就不再漏音；
+      // 连播专属音轨若正从 550C 切往 UEG（非 bypassed 且非 teardown），仍允许平稳起播。
+      const bootClosed = liveOverlay === null || liveOverlay.finished === true
+      const chainStillAlive =
+        useChain &&
+        !pluginTornDown &&
+        !(liveOverlay !== null && liveOverlay.exitReason === 'bypassed') &&
+        (chainHandedToUeg || liveOverlay !== null)
       if (
         epoch !== bgmPlayEpoch ||
         blob === null ||
         pluginTornDown ||
-        liveOverlay === null ||
-        liveOverlay.finished === true
+        (useChain ? !chainStillAlive : bootClosed)
       ) {
+        if (chainBgmActiveEpoch === epoch) chainBgmActiveEpoch = 0
         return
       }
       try {
+        if (useChain) {
+          playBgmTrack(track, blob, 'chain', {
+            volume: readChainBgmVolume(),
+            onBlocked: (retry) => {
+              pendingUegMusicRetry = { epoch: epoch, retry: retry, until: performance.now() + 8000 }
+            },
+          })
+          return
+        }
         playBgmTrack(track, blob, 'boot')
         // scheduleBootFade 往往在 Blob 读完前就已同步调用；这里按已流逝时长补挂定时淡出。
         if (pendingBootFade !== null && pendingBootFade.epoch === epoch) {
@@ -959,11 +1123,14 @@ let uegVoiceSpeaking = false
 let pendingUegMusicRetry = null
 
 /**
- * 550C → UEG 连播且两边选了同一首歌：不要先淡到 0 再重头播，
- * 而是平滑滑向 UEG 音量并设 2 秒兜底定时器，等 UEG 挂载立刻接管。
+ * 550C → UEG 连播接力判断：
+ *   ① 正在播放（或读取中）连播专属自定义音轨（kind = 'chain'）→ 必须无缝延续到 UEG；
+ *   ② 或者 550C 与 UEG 各自选了同一首歌 → 平滑滑向 UEG 音量无缝接管。
  */
 function canHandoffBootToUegMusic() {
   try {
+    if (bgmPlayer.audio !== null && bgmPlayer.kind === 'chain' && !bgmPlayer.audio.ended) return true
+    if (chainBgmActiveEpoch > 0 && chainBgmActiveEpoch === bgmPlayEpoch) return true
     if (!readUegBgmEnabled()) return false
     if (bgmPlayer.audio === null || bgmPlayer.kind !== 'boot' || bgmPlayer.audio.ended) return false
     const uegTrack = currentUegBgmTrack()
@@ -980,6 +1147,17 @@ function handoffBootMusicToUeg() {
       bootFadeTimer = null
     }
     pendingBootFade = null
+    const isChainTrack =
+      bgmPlayer.kind === 'chain' || (chainBgmActiveEpoch > 0 && chainBgmActiveEpoch === bgmPlayEpoch)
+    if (isChainTrack) {
+      if (bgmPlayer.handoffTimer !== null) window.clearTimeout(bgmPlayer.handoffTimer)
+      // 兜底：若 UEG 因任何异常未能接管，2 秒后自动淡出，绝不永久空放。
+      bgmPlayer.handoffTimer = window.setTimeout(() => {
+        bgmPlayer.handoffTimer = null
+        if (bgmPlayer.kind === 'chain' && !chainHandedToUeg) fadeBgm(readChainBgmFade())
+      }, 2000)
+      return
+    }
     if (bgmPlayer.audio === null) return
     const dest = readUegBgmVolume()
     bgmPlayer.baseVolume = dest
@@ -997,15 +1175,48 @@ function handoffBootMusicToUeg() {
 
 /**
  * UEG 背景音乐启动：
- *   ① 若刚从 550C 连播切入且同曲正在播 → 取消淡出、无缝接管为 'ueg' 声道；
- *   ② 若 UEG 关了背景音乐 → 顺手把连播残留的 550C 音乐短淡收掉，绝不撞 UEG 语音；
- *   ③ 否则异步读 IndexedDB Blob，用代次锁防漏音，并以淡入 + 语音闪避平稳起播。
+ *   ① 若刚从 550C 连播切入且正在播/加载「连播专属音频」→ 无缝接管（取消兜底定时器并接上人声闪避）；
+ *   ② 若刚从 550C 连播切入且同曲正在播 → 取消淡出、无缝接管为 'ueg' 声道；
+ *   ③ 若 UEG 关了背景音乐 → 顺手把连播残留的 550C 音乐短淡收掉，绝不撞 UEG 语音；
+ *   ④ 否则异步读 IndexedDB Blob，用代次锁防漏音，并以淡入 + 语音闪避平稳起播。
  */
 function startUegMusic() {
   try {
     uegVoiceSpeaking = false
     pendingUegMusicRetry = null
-    if (!readUegBgmEnabled() || pluginTornDown) {
+    if (pluginTornDown) return
+    // 连播专属音轨（已起播或在途读取中）：原音轨不断，由 UEG 接管人声闪避与收尾淡出。
+    if (bgmPlayer.audio !== null && bgmPlayer.kind === 'chain' && !bgmPlayer.audio.ended) {
+      chainHandedToUeg = true
+      if (bgmPlayer.handoffTimer !== null) {
+        window.clearTimeout(bgmPlayer.handoffTimer)
+        bgmPlayer.handoffTimer = null
+      }
+      if (bgmPlayer.fadeTimer !== null) {
+        window.clearTimeout(bgmPlayer.fadeTimer)
+        bgmPlayer.fadeTimer = null
+      }
+      if (bootFadeTimer !== null) {
+        window.clearTimeout(bootFadeTimer)
+        bootFadeTimer = null
+      }
+      bgmPlayer.fading = false
+      bgmPlayer.baseVolume = readChainBgmVolume()
+      const duckChain = uegVoiceSpeaking && readChainBgmDuck() === 'on'
+      bgmPlayer.ducked = duckChain
+      rampBgmLevel(duckChain ? bgmPlayer.baseVolume * UEG_BGM_DUCK_FACTOR : bgmPlayer.baseVolume, 220)
+      notifyBgm()
+      return
+    }
+    if (chainBgmActiveEpoch > 0 && chainBgmActiveEpoch === bgmPlayEpoch) {
+      chainHandedToUeg = true
+      if (bgmPlayer.handoffTimer !== null) {
+        window.clearTimeout(bgmPlayer.handoffTimer)
+        bgmPlayer.handoffTimer = null
+      }
+      return
+    }
+    if (!readUegBgmEnabled()) {
       if (bgmPlayer.kind === 'boot' && bgmPlayer.audio !== null) fadeBgm(320)
       return
     }
@@ -1072,12 +1283,14 @@ function startUegMusic() {
   }
 }
 
-/** 语音闪避（Ducking）：UEG 播报人声时把背景音乐平滑压到 25%，说完后延迟 120ms 回升。 */
+/** 语音闪避（Ducking）：UEG 播报人声时把背景音乐（含连播专属音轨）平滑压到 25%，说完后延迟 120ms 回升。 */
 function duckUegMusic(speaking) {
   try {
     uegVoiceSpeaking = speaking === true
-    if (bgmPlayer.kind !== 'ueg' || bgmPlayer.audio === null || bgmPlayer.fading) return
-    if (readUegBgmDuck() !== 'on') return
+    const activeKind = bgmPlayer.kind
+    if ((activeKind !== 'ueg' && activeKind !== 'chain') || bgmPlayer.audio === null || bgmPlayer.fading) return
+    const duckEnabled = activeKind === 'chain' ? readChainBgmDuck() === 'on' : readUegBgmDuck() === 'on'
+    if (!duckEnabled) return
     if (bgmPlayer.duckReleaseTimer !== null) {
       window.clearTimeout(bgmPlayer.duckReleaseTimer)
       bgmPlayer.duckReleaseTimer = null
@@ -1089,7 +1302,7 @@ function duckUegMusic(speaking) {
     }
     bgmPlayer.duckReleaseTimer = window.setTimeout(() => {
       bgmPlayer.duckReleaseTimer = null
-      if (bgmPlayer.kind !== 'ueg' || bgmPlayer.audio === null || bgmPlayer.fading || uegVoiceSpeaking) return
+      if ((bgmPlayer.kind !== 'ueg' && bgmPlayer.kind !== 'chain') || bgmPlayer.audio === null || bgmPlayer.fading || uegVoiceSpeaking) return
       bgmPlayer.ducked = false
       rampBgmLevel(bgmPlayer.baseVolume, UEG_BGM_DUCK_UP_MS)
     }, UEG_BGM_DUCK_RELEASE_DELAY_MS)
@@ -1098,7 +1311,7 @@ function duckUegMusic(speaking) {
   }
 }
 
-/** 用户点击/按键后，若之前 UEG 背景音乐被自动播放策略拦截，立即补播。 */
+/** 用户点击/按键后，若之前 UEG / 连播背景音乐被自动播放策略拦截，立即补播。 */
 function resumePendingUegMusic() {
   try {
     if (pendingUegMusicRetry === null) return
@@ -1111,10 +1324,10 @@ function resumePendingUegMusic() {
   }
 }
 
-/** 窗口切到后台时同步暂停 UEG 背景音乐，避免画面停住但音乐独奏。 */
+/** 窗口切到后台时同步暂停 UEG / 连播背景音乐，避免画面停住但音乐独奏。 */
 function pauseUegMusicForHidden(hidden) {
   try {
-    if (bgmPlayer.kind !== 'ueg' || bgmPlayer.audio === null || bgmPlayer.fading) return
+    if ((bgmPlayer.kind !== 'ueg' && bgmPlayer.kind !== 'chain') || bgmPlayer.audio === null || bgmPlayer.fading) return
     if (hidden) {
       if (!bgmPlayer.audio.paused) {
         bgmPlayer.hiddenPaused = true
@@ -1131,18 +1344,21 @@ function pauseUegMusicForHidden(hidden) {
   }
 }
 
-/** UEG 结束或跳过：平滑淡出并失效所有在途读取。 */
+/** UEG 结束或跳过：平滑淡出并失效所有在途读取（兼容 UEG 独立配乐与连播专属音轨）。 */
 function fadeOutUegMusic(overrideMs) {
   try {
     uegVoiceSpeaking = false
     pendingUegMusicRetry = null
     bgmPlayEpoch += 1
+    chainBgmActiveEpoch = 0
+    chainHandedToUeg = false
     if (bgmPlayer.duckReleaseTimer !== null) {
       window.clearTimeout(bgmPlayer.duckReleaseTimer)
       bgmPlayer.duckReleaseTimer = null
     }
-    if (bgmPlayer.kind !== 'ueg' || bgmPlayer.audio === null) return
-    const ms = typeof overrideMs === 'number' ? overrideMs : readUegBgmFade()
+    if ((bgmPlayer.kind !== 'ueg' && bgmPlayer.kind !== 'chain') || bgmPlayer.audio === null) return
+    const defaultFade = bgmPlayer.kind === 'chain' ? readChainBgmFade() : readUegBgmFade()
+    const ms = typeof overrideMs === 'number' ? overrideMs : defaultFade
     fadeBgm(ms)
   } catch (error) {
     console.error('[dsh-550c-boot] UEG 背景音乐淡出失败', error)
@@ -1170,6 +1386,8 @@ function fadeOutBootMusic(overrideMs) {
     // 避免秒按 Esc 跳过后，几十毫秒后 Blob 读完反而冒出声音。
     bgmPlayEpoch += 1
     pendingBootFade = null
+    chainBgmActiveEpoch = 0
+    chainHandedToUeg = false
     if (bootFadeTimer !== null) {
       window.clearTimeout(bootFadeTimer)
       bootFadeTimer = null
@@ -1190,6 +1408,8 @@ function scheduleBootFade(splashTotalMs) {
   try {
     if (bootFadeTimer !== null) window.clearTimeout(bootFadeTimer)
     bootFadeTimer = null
+    // 连播专属音轨要全程贯通到 UEG 结束，绝不按 550C 片头时长提前截断。
+    if (bgmPlayer.kind === 'chain' || (chainBgmActiveEpoch > 0 && chainBgmActiveEpoch === bgmPlayEpoch)) return
     const total = Number(splashTotalMs)
     if (!Number.isFinite(total)) return
     if (bgmPlayer.audio === null) {
@@ -1315,19 +1535,22 @@ let bgmFileSeq = 0
  */
 function useMusicLibrary(scope) {
   const isUeg = scope === 'ueg'
-  const readEnabled = isUeg ? readUegBgmEnabled : readBgmEnabled
-  const writeEnabled = isUeg ? writeUegBgmEnabled : writeBgmEnabled
-  const readCurrent = isUeg ? readUegBgmCurrent : readBgmCurrent
-  const writeCurrent = isUeg ? writeUegBgmCurrent : writeBgmCurrent
-  const readVolume = isUeg ? readUegBgmVolume : readBgmVolume
-  const writeVolume = isUeg ? writeUegBgmVolume : writeBgmVolume
-  const readFade = isUeg ? readUegBgmFade : readBgmFade
-  const writeFade = isUeg ? writeUegBgmFade : writeBgmFade
+  const isChain = scope === 'chain'
+  const readEnabled = isChain ? readChainBgmEnabled : (isUeg ? readUegBgmEnabled : readBgmEnabled)
+  const writeEnabled = isChain ? writeChainBgmEnabled : (isUeg ? writeUegBgmEnabled : writeBgmEnabled)
+  const readCurrent = isChain ? readChainBgmCurrent : (isUeg ? readUegBgmCurrent : readBgmCurrent)
+  const writeCurrent = isChain ? writeChainBgmCurrent : (isUeg ? writeUegBgmCurrent : writeBgmCurrent)
+  const readVolume = isChain ? readChainBgmVolume : (isUeg ? readUegBgmVolume : readBgmVolume)
+  const writeVolume = isChain ? writeChainBgmVolume : (isUeg ? writeUegBgmVolume : writeBgmVolume)
+  const readFade = isChain ? readChainBgmFade : (isUeg ? readUegBgmFade : readBgmFade)
+  const writeFade = isChain ? writeChainBgmFade : (isUeg ? writeUegBgmFade : writeBgmFade)
+  const readDuck = isChain ? readChainBgmDuck : readUegBgmDuck
+  const writeDuck = isChain ? writeChainBgmDuck : writeUegBgmDuck
 
   const [enabled, setEnabled] = React.useState(readEnabled)
   const [volume, setVolume] = React.useState(readVolume)
   const [fade, setFade] = React.useState(readFade)
-  const [duck, setDuck] = React.useState(readUegBgmDuck)
+  const [duck, setDuck] = React.useState(readDuck)
   const [index, setIndex] = React.useState(readBgmIndex)
   const [current, setCurrent] = React.useState(readCurrent)
   const [note, setNote] = React.useState(null)
@@ -1387,8 +1610,8 @@ function useMusicLibrary(scope) {
   }
 
   const toggleDuck = (next) => {
-    writeUegBgmDuck(next)
-    setDuck(readUegBgmDuck())
+    writeDuck(next)
+    setDuck(readDuck())
   }
 
   const pickFile = () => {
@@ -1407,11 +1630,16 @@ function useMusicLibrary(scope) {
     const wasEnabled = readEnabled()
     importBgmFile(file).then((result) => {
       if (result.ok) {
-        if (isUeg && result.id) writeUegBgmCurrent(result.id)
-        if ((wasEmpty || isUeg) && !wasEnabled) {
+        if (isChain && result.id) writeChainBgmCurrent(result.id)
+        else if (isUeg && result.id) writeUegBgmCurrent(result.id)
+        if ((wasEmpty || isUeg || isChain) && !wasEnabled) {
           writeEnabled(true)
           setEnabled(true)
-          result.text = result.text + (isUeg ? '已设为 UEG 背景曲目并开启。' : '已设为开机曲目，开机音乐已打开。')
+          result.text = result.text + (
+            isChain
+              ? '已设为连播背景曲目并开启。'
+              : (isUeg ? '已设为 UEG 背景曲目并开启。' : '已设为开机曲目，开机音乐已打开。')
+          )
         }
         setIndex(readBgmIndex())
         setCurrent(readCurrent())
@@ -1424,7 +1652,10 @@ function useMusicLibrary(scope) {
   const setCurrentTrack = (id) => {
     writeCurrent(id)
     setCurrent(id)
-    setNote({ ok: true, text: isUeg ? '已设为 UEG 背景曲目。' : '已设为开机曲目。' })
+    setNote({
+      ok: true,
+      text: isChain ? '已设为连播背景曲目。' : (isUeg ? '已设为 UEG 背景曲目。' : '已设为开机曲目。'),
+    })
   }
 
   const startRename = (id) => {
@@ -1451,6 +1682,9 @@ function useMusicLibrary(scope) {
     try {
       if (window.localStorage.getItem(UEG_BGM_CURRENT_KEY) === id) {
         writeUegBgmCurrent(next.length > 0 ? next[0].id : '')
+      }
+      if (window.localStorage.getItem(CHAIN_BGM_CURRENT_KEY) === id) {
+        writeChainBgmCurrent(next.length > 0 ? next[0].id : '')
       }
     } catch (error) {
       /* private mode */
@@ -1838,6 +2072,133 @@ function UegMusicRow() {
           tracks: music.index,
           current: music.current,
           selectLabel: '设为 UEG',
+          editing: music.editing,
+          confirming: music.confirming,
+          previewing: music.previewing,
+          onPreview: music.togglePreview,
+          onSetCurrent: music.setCurrentTrack,
+          onStartRename: music.startRename,
+          onCommitRename: music.commitRename,
+          onConfirm: music.setConfirming,
+          onRemove: music.removeTrack,
+        }),
+  )
+}
+
+/** 连播模式背景音乐区块：550C → UEG 连播全程一首贯通配乐，共享本机 IndexedDB 曲库。 */
+function ChainMusicRow() {
+  const music = useMusicLibrary('chain')
+  const [chainMode, setChainMode] = React.useState(() =>
+    typeof readLoginChain === 'function' ? readLoginChain() : 'off',
+  )
+  React.useEffect(() => {
+    const sync = () => {
+      if (typeof readLoginChain === 'function') setChainMode(readLoginChain())
+    }
+    window.addEventListener('dsh550c:boot-mode-changed', sync)
+    return () => window.removeEventListener('dsh550c:boot-mode-changed', sync)
+  }, [])
+  const toggleOptions = [
+    { value: false, label: '关闭' },
+    { value: true, label: '开启' },
+  ]
+  const duckOptions = [
+    { value: 'on', label: '自动压低' },
+    { value: 'off', label: '保持原音量' },
+  ]
+  return React.createElement(
+    'div',
+    { className: 'dsh550c-music' },
+    React.createElement(
+      'div',
+      { className: 'dsh550c-row' },
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-text' },
+        React.createElement('div', { className: 'dsh550c-row-title' }, '连播背景音乐'),
+        React.createElement('div', { className: 'dsh550c-row-desc' }, '开启「550C → UEG 连播」时从 550C 首帧一路贯通播到 UEG 收尾，优先于两段各自的背景音乐；关闭则沿用原各自配乐。'),
+      ),
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-ctrl' },
+        React.createElement(
+          'div',
+          { className: 'dsh550c-seg' },
+          toggleOptions.map((option) =>
+            React.createElement(
+              'button',
+              {
+                key: String(option.value),
+                type: 'button',
+                className: music.enabled === option.value ? 'on' : '',
+                onClick: () => music.toggleEnabled(option.value),
+              },
+              option.label,
+            ),
+          ),
+        ),
+      ),
+    ),
+    chainMode !== 'on'
+      ? React.createElement(
+          'div',
+          { className: 'dsh550c-note' },
+          '当前衔接模式为「独立」；将上方「与 550C 片头衔接」切为「连播」后，启动时自动播放此处指定的连播音轨。',
+        )
+      : null,
+    React.createElement(
+      'div',
+      { className: 'dsh550c-row' },
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-text' },
+        React.createElement('div', { className: 'dsh550c-row-title' }, '连播人声闪避'),
+        React.createElement('div', { className: 'dsh550c-row-desc' }, '连播进入 UEG 语音播报时自动将背景音乐平滑压低至 25%，说完自动回升。'),
+      ),
+      React.createElement(
+        'div',
+        { className: 'dsh550c-row-ctrl' },
+        React.createElement(
+          'div',
+          { className: 'dsh550c-seg' },
+          duckOptions.map((option) =>
+            React.createElement(
+              'button',
+              {
+                key: option.value,
+                type: 'button',
+                className: music.duck === option.value ? 'on' : '',
+                onClick: () => music.toggleDuck(option.value),
+              },
+              option.label,
+            ),
+          ),
+        ),
+      ),
+    ),
+    React.createElement(MusicTransport, {
+      fileId: music.fileId,
+      volume: music.volume,
+      fade: music.fade,
+      onPickFile: music.pickFile,
+      onFilePicked: music.onFilePicked,
+      onVolume: music.setVolume,
+      onFade: music.setFade,
+    }),
+    music.note === null
+      ? null
+      : React.createElement('div', { className: 'dsh550c-note ' + (music.note.ok ? 'up' : 'bad') }, music.note.text),
+    React.createElement(
+      'div',
+      { className: 'dsh550c-note' },
+      '共享曲库已用 ' + formatBgmSize(music.used) + ' / ' + String(Math.round(BGM_TOTAL_MAX_BYTES / 1024 / 1024 * 10) / 10) + ' MB',
+    ),
+    music.index.length === 0
+      ? React.createElement(MusicEmptyHint)
+      : React.createElement(MusicLibrary, {
+          tracks: music.index,
+          current: music.current,
+          selectLabel: '设为连播',
           editing: music.editing,
           confirming: music.confirming,
           previewing: music.previewing,

@@ -37,6 +37,15 @@ const CANCELLED = Symbol('dsh-550c-cancelled')
  *  and the backdrop fade (200 + 420 ms). Must match :host(.dsh550c-out). */
 const FADE_MS = 620
 /**
+ * 550C → UEG 连播衔接时序（issue #12）：
+ *   ① 前景收黑（220ms）：只淡出 .dsh550c-stage，host 暗底保持 100% 不透明，绝不露出 DSH 桌面；
+ *   ② 底幕下挂 UEG（z-index 低一层）：等 UEG iframe load 完成首帧就位（上限 1200ms 兜底防卡死）；
+ *   ③ 交叉淡出（240ms）：把上层纯暗底平滑溶进 UEG 第一幕，全程 0ms 露桌面、0ms 白闪。
+ */
+const CHAIN_STAGE_FADE_MS = 220
+const CHAIN_REVEAL_MS = 240
+const CHAIN_UEG_WAIT_MS = 1200
+/**
  * 片头**正常播完**时的音乐淡出时长（issue #10）。
  *
  * 比画面长得多：画面 620ms 收干净，声音再用 2.5 秒退场。跳过（Esc / 点击）
@@ -180,6 +189,11 @@ const HOST_CSS = `
 :host(.dsh550c-out){opacity:0;transition:opacity calc(420ms / var(--dsh550c-fade-rate, 1)) cubic-bezier(.4,0,.2,1) calc(200ms / var(--dsh550c-fade-rate, 1))}
 :host(.dsh550c-out) .dsh550c-stage{opacity:0;transition:opacity calc(200ms / var(--dsh550c-fade-rate, 1)) ease-out}
 :host(.dsh550c-out) .dsh550c-stage *,:host(.dsh550c-out) .dsh550c-stage *::after{animation-play-state:paused !important}
+/* 连播交接（issue #12）：只把前景收进纯暗底，host 自身绝不先透明 —— 等下层 UEG 就位再溶出。 */
+:host(.dsh550c-chain){opacity:1;transition:none}
+:host(.dsh550c-chain) .dsh550c-stage{opacity:0;transition:opacity calc(200ms / var(--dsh550c-fade-rate, 1)) ease-out}
+:host(.dsh550c-chain) .dsh550c-stage *,:host(.dsh550c-chain) .dsh550c-stage *::after{animation-play-state:paused !important}
+:host(.dsh550c-chain.dsh550c-chain-reveal){opacity:0;transition:opacity 240ms ease-out}
 /* Height only — deliberately NOT position:fixed. A fixed stage would create a
    stacking context and trap #boot's z-index 2000 inside it, which lets the
    ported vignette (z-index 899) and scanlines paint OVER the logo. In the
@@ -302,6 +316,8 @@ function ensureRowStyle() {
 const HOST_SHEET_CSS = `
 body>.dsh550c-host{position:fixed;inset:0;display:block;box-sizing:border-box;z-index:2147483000 !important;background:var(--bg,#050403);pointer-events:auto !important}
 body>.dsh550c-host.dsh550c-out{opacity:0;transition:opacity 420ms cubic-bezier(.4,0,.2,1) 200ms !important}
+body>.dsh550c-host.dsh550c-chain{z-index:2147483002 !important;opacity:1 !important;transition:none !important}
+body>.dsh550c-host.dsh550c-chain.dsh550c-chain-reveal{opacity:0 !important;pointer-events:none !important;transition:opacity 240ms ease-out !important}
 html[data-platform="darwin"] body>.dsh550c-host{-webkit-app-region:initial !important}
 /* A real drag region for the window's top strip while the splash plays. The HUD
    strip lives inside the shadow root, where the official rule
@@ -496,12 +512,12 @@ function mountOverlay(force) {
 function overlayMountSteps(mode, force) {
   return {
     buildShell: () => buildOverlayShell(mode),
-    createSession: (shell) => createOverlaySession(mode, shell.host, shell.dragBand),
+    createSession: (shell) => createOverlaySession(mode, shell.host, shell.dragBand, force),
     adopt: (record) => {
       liveOverlay = record
     },
     startShow: (record) => {
-      startOverlayShow(record, mode)
+      startOverlayShow(record, mode, force)
       return true
     },
     commit: () => {
@@ -570,7 +586,7 @@ function buildOverlayShell(mode) {
  * 拆出来的意义：原来这三条和 DOM 组装、时间轴启动混在一个 167 行的函数里，
  * 想确认"到底有几条退出路径"得通读全文。
  */
-function createOverlaySession(mode, host, dragBand) {
+function createOverlaySession(mode, host, dragBand, force) {
   const record = {
     host: host,
     dragBand: dragBand,
@@ -578,8 +594,12 @@ function createOverlaySession(mode, host, dragBand) {
     enhance: null,
     caption: null,
     finished: false,
+    disposed: false,
+    loginStarted: false,
     exitReason: null,
     fadeTimer: null,
+    chainTimer: null,
+    chainWaitTimer: null,
     watchdog: null,
     dispose: null,
     startedAt: 0,
@@ -591,18 +611,34 @@ function createOverlaySession(mode, host, dragBand) {
   }
 
   record.onKey = (event) => {
-    // Shift+Escape = 一键旁路：立刻放掉宿主首帧并拆遮罩，不等淡出。
+    // Shift+Escape = 一键旁路：立刻放掉宿主首帧并拆遮罩，不等淡出；即使正在连播交接也立刻放行。
     // 普通 Escape 仍然是片头自己的跳过（走淡出），不劫持任何其它按键。
     if (isBypassKey(event)) {
       releaseFirstFrame('shift-escape')
-      record.finish('bypassed')
+      record.exitReason = 'bypassed'
+      if (typeof liveLogin !== 'undefined' && liveLogin !== null && typeof liveLogin.dispose === 'function') {
+        try {
+          liveLogin.dispose()
+        } catch (error) {
+          /* ignore */
+        }
+      }
+      if (!record.finished) {
+        record.finish('bypassed')
+      } else {
+        record.dispose()
+      }
       return
     }
     if (event.key === 'Escape') record.skip()
   }
 
   record.dispose = () => {
+    if (record.disposed) return
+    record.disposed = true
     if (record.fadeTimer !== null) window.clearTimeout(record.fadeTimer)
+    if (record.chainTimer !== null) window.clearTimeout(record.chainTimer)
+    if (record.chainWaitTimer !== null) window.clearTimeout(record.chainWaitTimer)
     if (record.watchdog !== null) window.clearTimeout(record.watchdog)
     if (record.show !== null) record.show.cancel()
     if (record.enhance !== null) record.enhance()
@@ -616,7 +652,10 @@ function createOverlaySession(mode, host, dragBand) {
     // starts here, from the single exit every path already funnels through. It also
     // announces the hand-off, so a separately installed login plugin can take over.
     // Shift+Escape 急救旁路必须直接进工作区，绝不再拉起第二段动画。
-    if (!pluginTornDown && record.exitReason !== 'bypassed') startLoginPhase()
+    if (!pluginTornDown && record.exitReason !== 'bypassed' && !record.loginStarted) {
+      record.loginStarted = true
+      startLoginPhase()
+    }
   }
 
   record.finish = (reason) => {
@@ -633,21 +672,54 @@ function createOverlaySession(mode, host, dragBand) {
       window.clearTimeout(record.watchdog)
       record.watchdog = null
     }
-    // 连播到 UEG：若两边选了同一首歌且正在播，无缝平滑过渡给 UEG 接管；
-    // 否则按 fadeMs 紧收 550C 音乐，避免 2.5s 余韵和 UEG 语音/曲目撞车。
+    // 连播到 UEG（issue #12）：
+    //   · 独立 550C / 预览按钮 / 急救旁路 → 保持原两段式淡出露出 DSH 工作台；
+    //   · 真实启动连播到 UEG → 只把前景收进纯暗底，在底幕下方先挂好 UEG 并等 iframe 首帧就位，
+    //     再把暗底平滑溶进 UEG，全程 0ms 露出 DSH 桌面。
     const chainingUeg =
+      force !== true &&
+      !pluginTornDown &&
       reason !== 'bypassed' &&
+      !(typeof loginPhaseDone === 'boolean' && loginPhaseDone) &&
       typeof readLoginScreen === 'function' &&
       readLoginScreen() === 'ueg' &&
       typeof readLoginChain === 'function' &&
       readLoginChain() === 'on'
     const fadeRate = Math.max(1, record.speed || DEFAULT_SPEED)
     const fadeMs = Math.round(FADE_MS / fadeRate)
+    const stageFadeMs = Math.round(CHAIN_STAGE_FADE_MS / fadeRate)
     host.style.setProperty('--dsh550c-fade-rate', String(fadeRate))
     if (chainingUeg && typeof canHandoffBootToUegMusic === 'function' && canHandoffBootToUegMusic()) {
       handoffBootMusicToUeg()
     } else {
-      fadeOutBootMusic(reason === 'played' && !chainingUeg ? BOOT_TAIL_FADE_MS : fadeMs)
+      fadeOutBootMusic(chainingUeg ? stageFadeMs : (reason === 'played' ? BOOT_TAIL_FADE_MS : fadeMs))
+    }
+    if (chainingUeg) {
+      host.classList.add('dsh550c-chain')
+      record.chainTimer = window.setTimeout(() => {
+        record.chainTimer = null
+        if (record.disposed || pluginTornDown || record.exitReason === 'bypassed') return
+        record.loginStarted = true
+        startLoginPhase()
+        let revealed = false
+        const revealUeg = () => {
+          if (revealed || record.disposed) return
+          revealed = true
+          if (record.chainWaitTimer !== null) {
+            window.clearTimeout(record.chainWaitTimer)
+            record.chainWaitTimer = null
+          }
+          host.classList.add('dsh550c-chain-reveal')
+          record.fadeTimer = window.setTimeout(record.dispose, CHAIN_REVEAL_MS + 40)
+        }
+        record.chainWaitTimer = window.setTimeout(revealUeg, CHAIN_UEG_WAIT_MS)
+        if (typeof liveLogin !== 'undefined' && liveLogin !== null && typeof liveLogin.whenReady === 'function') {
+          liveLogin.whenReady(revealUeg)
+        } else {
+          revealUeg()
+        }
+      }, stageFadeMs)
+      return
     }
     host.classList.add('dsh550c-out')
     record.fadeTimer = window.setTimeout(record.dispose, fadeMs + 40)
@@ -666,7 +738,7 @@ function createOverlaySession(mode, host, dragBand) {
  *   ③ endFirstFrame 必须是"把遮罩放上屏的同一任务"的最后一句，
  *      否则宿主黑帧和 shadow 根会在两帧里交接，看得见缝
  */
-function startOverlayShow(record, mode) {
+function startOverlayShow(record, mode, force) {
   const host = record.host
   const speed = readSpeed()
   record.speed = speed
@@ -701,7 +773,7 @@ function startOverlayShow(record, mode) {
     // 避免任何情况下首帧黑屏盖在片头上面。
     host.addEventListener('click', record.skip)
     window.addEventListener('keydown', record.onKey, true)
-    startBootMusic()
+    startBootMusic(force === true)
     // 片头总时长 = 上一轮 1× 实测 ÷ 当前倍速，淡出排程自动跟着倍速缩放。
     record.startedAt = performance.now()
     scheduleBootFade(Math.round(readSplashMs(mode) / speed))
@@ -779,6 +851,8 @@ function installSettingsRows(ctx) {
         dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.ueg', id: 'boot-550c-login', order: 80 }, LoginRow),
         dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.ueg', id: 'boot-550c-sec-ueg-music', order: 82 }, () => React.createElement(SectionHead, { title: 'UEG 背景音乐' })),
         dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.ueg', id: 'boot-550c-ueg-music', order: 84 }, UegMusicRow),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.ueg', id: 'boot-550c-sec-chain-music', order: 86 }, () => React.createElement(SectionHead, { title: '连播背景音乐' })),
+        dsh550cSafeRegister(ctx, { name: 'settings.550c.anim.ueg', id: 'boot-550c-chain-music', order: 88 }, ChainMusicRow),
       ]
       return () => {
         for (const dispose of disposers) dispose()

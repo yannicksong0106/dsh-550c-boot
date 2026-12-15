@@ -68,14 +68,21 @@ must(!/(^|\n)\s*(html|body)\b/.test(css), 'stylesheet still targets html/body')
 // Keep the faint standby mark until each path's draw-in actually starts.
 // The original .finished rules then take over for the glow beat.
 // --dsh550c-speed (default 1) lets the user speed up or slow down the intro cleanly.
+// Performance fix: disable the parent <g id="logo" filter="url(#despike)"> SVG blur
+// during live animation (rasterizing 32KB of traced paths through feGaussianBlur on
+// every clip-path frame caused 270-334ms main-thread stalls and clipped the neon glow),
+// and isolate #boot / logo SVG onto their own GPU compositor layers.
 css += `
+#boot { contain: layout style paint; will-change: opacity; transform: translateZ(0); transition-duration: calc(.55s / var(--dsh550c-speed, 1)); }
+.boot-stage svg { transform: translateZ(0); will-change: transform, opacity; shape-rendering: geometricPrecision; }
+#logo { filter: none; }
 #logo .dsh550c-reveal {
   opacity: .08;
+  will-change: clip-path, opacity;
   animation: dsh550c-wipe calc(600ms / var(--dsh550c-speed, 1)) cubic-bezier(.4,0,.2,1) var(--dsh550c-delay) forwards,
              dsh550c-brighten calc(350ms / var(--dsh550c-speed, 1)) ease var(--dsh550c-delay) forwards;
 }
-#logo.finished .dsh550c-reveal { opacity: 1; }
-#boot { transition-duration: calc(.55s / var(--dsh550c-speed, 1)); }
+#logo.finished .dsh550c-reveal { opacity: 1; will-change: auto; }
 #app { transition-duration: calc(.5s / var(--dsh550c-speed, 1)); }
 .boot-text.show { animation-duration: calc(.6s / var(--dsh550c-speed, 1)); }
 #final { transition-duration: calc(.52s / var(--dsh550c-speed, 1)), calc(.44s / var(--dsh550c-speed, 1)); }
@@ -90,7 +97,9 @@ css += `
 `
 
 // ── markup ──────────────────────────────────────────────────────────────────
-const bootMarkup = sliceElement(html, '<div id="boot">')
+// Drop filter="url(#despike)" from <g id="logo"> so Chromium never compiles or
+// rasterizes the full-SVG feGaussianBlur/feComponentTransfer graph on cold boot.
+const bootMarkup = sliceElement(html, '<div id="boot">').replace(' filter="url(#despike)"', '')
 const appMarkup = sliceElement(html, '<div id="app">')
 const dimMarkup = sliceElement(html, '<div id="dim">')
 const finalMarkup = sliceElement(html, '<div id="final">')

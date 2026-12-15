@@ -484,6 +484,9 @@ const FEATURES = [
   ['配音三档', 'LOGIN_VOICES'],
   ['UEG 配音语言切换（英文 / 中文）', 'LOGIN_VOICE_LANGS'],
   ['UEG 背景音乐与人声闪避', 'function duckUegMusic('],
+  ['550C → UEG 无缝连播交接', 'dsh550c-chain-reveal'],
+  ['连播模式自定义背景音乐', 'function ChainMusicRow()'],
+  ['550C Logo 去滤镜卡顿优化', '#logo { filter: none; }'],
   ['登录档位白名单', "LOGIN_VALUES = ['off', 'ueg']"],
   ['iframe 头像递送', 'ueg:need-photo'],
   ['iframe 二维码递送', 'ueg:need-qr'],
@@ -552,7 +555,7 @@ check('ueg page catches up when visible again', uegHtml.includes('if (!gateOpene
 check('ueg id card wipes clip-path open instead of staying clipped', uegHtml.includes('.stage.play .idcard2{animation:l-card'))
 check('550c intro scales timing with playback speed', CLIENT.includes('function SpeedRow()') && CLIENT.includes("'--dsh550c-speed'"))
 // UEG 徽记、锁定版式与 MiMo 合成女声/男声 WAV 随包发布；缺失时回落系统 TTS。
-for (const asset of ['ueg-seal-white.png', 'ueg-lockup-white.png']) {
+for (const asset of ['ueg-seal-white.png', 'ueg-lockup-white.png', 'wandering-earth.webm']) {
   check('ueg page references bundled asset: ' + asset, uegHtml.includes('assets/' + asset))
   check('ueg asset exists on disk: ' + asset, existsSync(resolve(here, '../preview/assets', asset)))
 }
@@ -566,6 +569,7 @@ check('login voice selector exposes off/female/male', CLIENT.includes("id: 'fema
 check('login voice language exposes en/zh', CLIENT.includes("id: 'en', label: '英文'") && CLIENT.includes("id: 'zh', label: '中文'"))
 check('ueg iframe forwards selected voice variant and language', CLIENT.includes("params.set('voice', voiceChoice)") && CLIENT.includes("params.set('lang', 'zh')"))
 check('ueg music row and ducking bridge exist', CLIENT.includes('function UegMusicRow()') && CLIENT.includes('duckUegMusic(true)') && uegHtml.includes("notifyParent('ueg:voice-start')"))
+check('chain music row and uninterrupted handoff exist', CLIENT.includes('function ChainMusicRow()') && CLIENT.includes('function shouldUseChainBgm('))
 check('ueg voice falls back to system speech', uegHtml.includes('function speakLine(n)') && uegHtml.includes('new SpeechSynthesisUtterance'))
 check('ueg voice failure cannot stall the timeline', uegHtml.includes("audio.addEventListener('error', fallback") && uegHtml.includes('fallback()'))
 

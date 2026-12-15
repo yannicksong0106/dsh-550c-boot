@@ -344,3 +344,155 @@ test('UEG 独立开场与 550C → UEG 连播的接线完整且急救旁路阻�
   assert.ok(client.includes('const splashWillPlay = readMode() !== \'off\' && (!loginOn || chained)'), 'UEG 独立开场时必须由 installLoginWithoutSplash 拉起')
   assert.ok(host.includes('v!=="0"&&v!=="false"&&v!=="off"'), '宿主首帧 ?dsh-no-boot=0/false/off 判定必须与客户端一致')
 })
+
+test('550C → UEG 连播交接全程覆盖不露桌面，等 UEG 就位再溶出，且支持兜底超时与急救旁路 (issue #12)', () => {
+  const clientSrc = readFileSync(resolve(root, 'src', 'client.js'), 'utf8')
+  const start = clientSrc.indexOf('function createOverlaySession(')
+  const end = clientSrc.indexOf('function startOverlayShow(', start)
+  assert.ok(start >= 0 && end > start, '应能提取 createOverlaySession')
+  const sessionCode = clientSrc.slice(start, end)
+
+  function runScenario({ force = false, triggerReady = true, midBypass = false } = {}) {
+    const timers = []
+    let nextId = 1
+    const events = []
+    let readyCb = null
+    let uegDisposed = false
+    let uegMounted = false
+    let startLoginCount = 0
+
+    const makeClassList = (name) => {
+      const set = new Set()
+      return {
+        add: (c) => { set.add(c); events.push(`${name}:+class:${c}`) },
+        contains: (c) => set.has(c),
+        list: () => [...set],
+      }
+    }
+
+    const host = {
+      connected: true,
+      classList: makeClassList('host'),
+      style: { props: {}, setProperty(k, v) { this.props[k] = v } },
+      removeEventListener() {},
+      remove() { this.connected = false; events.push('host:remove') },
+    }
+    const dragBand = {
+      connected: true,
+      remove() { this.connected = false; events.push('dragBand:remove') },
+    }
+
+    const sandbox = {
+      window: {
+        setTimeout(fn, delay) {
+          const item = { id: nextId++, fn, delay, cleared: false }
+          timers.push(item)
+          return item.id
+        },
+        clearTimeout(id) {
+          const hit = timers.find((t) => t.id === id)
+          if (hit) hit.cleared = true
+        },
+        removeEventListener() {},
+      },
+      performance: { now: () => 5000 },
+      DEFAULT_SPEED: 1,
+      FADE_MS: 620,
+      BOOT_TAIL_FADE_MS: 2500,
+      CHAIN_STAGE_FADE_MS: 220,
+      CHAIN_REVEAL_MS: 240,
+      CHAIN_UEG_WAIT_MS: 1200,
+      pluginTornDown: false,
+      loginPhaseDone: false,
+      liveOverlay: null,
+      liveLogin: null,
+      readLoginScreen: () => 'ueg',
+      readLoginChain: () => 'on',
+      rememberSplashMs() {},
+      canHandoffBootToUegMusic: () => false,
+      handoffBootMusicToUeg() { events.push('music:handoff') },
+      fadeOutBootMusic(ms) { events.push(`music:fade:${ms}`) },
+      isBypassKey: (e) => Boolean(e && e.shiftKey && e.key === 'Escape'),
+      releaseFirstFrame(r) { events.push(`firstFrame:${r}`) },
+      startLoginPhase() {
+        startLoginCount += 1
+        sandbox.loginPhaseDone = true
+        uegMounted = true
+        events.push(`ueg:mount:hostConnected=${host.connected}:hostOut=${host.classList.contains('dsh550c-out')}`)
+        sandbox.liveLogin = {
+          dispose() { uegDisposed = true; events.push('ueg:dispose') },
+          whenReady(fn) { readyCb = fn },
+        }
+      },
+    }
+    const ctx = vm.createContext(sandbox)
+    vm.runInContext(`${sessionCode}\nglobalThis.__create = createOverlaySession;`, ctx)
+    const record = sandbox.__create('simple', host, dragBand, force)
+    sandbox.liveOverlay = record
+
+    record.finish('played')
+
+    if (force) {
+      return { host, dragBand, events, timers, startLoginCount, uegMounted, uegDisposed }
+    }
+
+    // 阶段 1：只加 dsh550c-chain，不加 dsh550c-out；此时 UEG 还没挂，host 必须还在且不透明
+    assert.equal(host.classList.contains('dsh550c-chain'), true)
+    assert.equal(host.classList.contains('dsh550c-out'), false)
+    assert.equal(host.connected, true)
+
+    if (midBypass) {
+      record.onKey({ shiftKey: true, key: 'Escape' })
+      return { host, dragBand, events, timers, startLoginCount, uegMounted, uegDisposed }
+    }
+
+    // 触发 220ms 前景收黑完成 → 在 host 覆盖下挂载 UEG
+    const stageTimer = timers.find((t) => !t.cleared && t.delay === 220)
+    assert.ok(stageTimer, '应排程 220ms 前景收黑定时器')
+    stageTimer.fn()
+    assert.equal(uegMounted, true, '220ms 后必须先挂起 UEG')
+    assert.equal(host.connected, true, 'UEG 刚挂起时 host 必须仍在顶层盖住桌面')
+    assert.equal(host.classList.contains('dsh550c-chain-reveal'), false, 'UEG iframe 尚未 load 时不得提前溶出 host')
+
+    if (triggerReady) {
+      assert.equal(typeof readyCb, 'function', '必须向 liveLogin.whenReady 注册回调')
+      readyCb()
+    } else {
+      // 模拟 /ueg/ load 一直不触发：1200ms 兜底定时器必须拉起溶出，绝不卡死
+      const waitTimer = timers.find((t) => !t.cleared && t.delay === 1200)
+      assert.ok(waitTimer, '应排程 1200ms UEG 首帧兜底定时器')
+      waitTimer.fn()
+    }
+
+    assert.equal(host.classList.contains('dsh550c-chain-reveal'), true, 'UEG 就位/兜底后才开始 240ms 交叉溶出')
+    assert.equal(host.connected, true, '交叉溶出期间 host 仍在 DOM')
+
+    const revealTimer = timers.find((t) => !t.cleared && t.delay === 280)
+    assert.ok(revealTimer, '应排程 240+40ms 溶出销毁定时器')
+    revealTimer.fn()
+    assert.equal(host.connected, false, '溶出完毕后移除 host')
+    assert.equal(dragBand.connected, false, '溶出完毕后移除 dragBand')
+    assert.equal(startLoginCount, 1, 'startLoginPhase 只能调用一次')
+    return { host, dragBand, events, timers, startLoginCount, uegMounted, uegDisposed }
+  }
+
+  // 场景 1：正常连播（iframe load 就位）
+  const normal = runScenario({ triggerReady: true })
+  assert.ok(normal.events.includes('ueg:mount:hostConnected=true:hostOut=false'))
+  assert.ok(normal.events.includes('music:fade:220'), '不同曲目连播时应在 220ms 黑屏收尾内淡出 550C 音乐')
+
+  // 场景 2：iframe load 卡住时的 1200ms 兜底
+  runScenario({ triggerReady: false })
+
+  // 场景 3：设置页预览按钮（force=true）绝不走连播，也不拉起 UEG
+  const preview = runScenario({ force: true })
+  assert.equal(preview.host.classList.contains('dsh550c-out'), true)
+  assert.equal(preview.host.classList.contains('dsh550c-chain'), false)
+  assert.equal(preview.uegMounted, false)
+
+  // 场景 4：连播黑屏交接中途按 Shift+Escape 急救旁路，立刻清场且不挂 UEG
+  const bypassed = runScenario({ midBypass: true })
+  assert.equal(bypassed.host.connected, false)
+  assert.equal(bypassed.uegMounted, false)
+  assert.ok(bypassed.events.includes('firstFrame:shift-escape'))
+})

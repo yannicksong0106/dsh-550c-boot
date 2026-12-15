@@ -68,8 +68,8 @@
     <td width="50%" valign="top">
       <h3>🛰️ UEG 3-Act Authorization</h3>
       <ul>
-        <li><b>Three Interactive Acts</b>: blown-out wash → five-step verification &amp; optical scan → chromatic reveal</li>
-        <li><b>Dual Themes</b>: UEG official light paperwork or dark 550C control terminal</li>
+        <li><b>Three Interactive Acts &amp; Shatter Reveal</b>: particle globe &amp; optical gate → 3-column terminal &amp; holographic ID verification → pure-particle <code>WELCOME BACK</code> shattered by a Blender Wandering Earth sweep directly into the live workspace</li>
+        <li><b>Dual Themes</b>: switch between UEG and 550C control-terminal styling with full <code>prefers-reduced-motion</code> accessibility support</li>
         <li><b>Custom Operator ID Card</b>: edit name, photo, serial, clearance, issuer, validity, scope &amp; biometrics</li>
         <li><b>Offline QR Engine</b>: encode links or decode/redraw QR images locally with zero network calls</li>
       </ul>
@@ -82,7 +82,7 @@
         <li><b>EN / ZH × Female / Male</b>: 20 bundled MiMo-V2.5-TTS clips with automatic system TTS fallback</li>
         <li><b>200 MB IndexedDB Library</b>: binary Blob storage without crowding <code>localStorage</code> (auto-migrates legacy tracks)</li>
         <li><b>UEG BGM + Voice Ducking</b>: smoothly attenuates BGM to 25% while narration speaks, then restores</li>
-        <li><b>Seamless Chaining</b>: same-track 550C → UEG handoff continues seamlessly; different tracks cross-fade cleanly</li>
+        <li><b>Seamless Chaining &amp; Dedicated Chain BGM</b>: zero-flash opaque dark handoff from 550C → UEG with optional continuous custom soundtrack spanning the entire chained sequence</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -136,7 +136,7 @@ Adds a sticky pill-tabbed **550C** page in Settings with live preview:
 | --- | --- |
 | **外观 (Look)** | Companion skin controls (shows a lightweight pointer if skin is not installed) |
 | **550C 开机动画 (Boot)** | Intro mode (`simple` / `full` / `off`), playback speed (`0.75×` – `3×`), colour scheme, boot music library &amp; fade, preview &amp; update check |
-| **UEG 登录界面 (Login)** | Screen mode (`off` / `UEG` / `550C`), playback chaining (`独立` / `连播`), autoplay, voice (`Off / Female / Male` × `EN / ZH`), UEG BGM with voice ducking, ID card &amp; QR editor, preview |
+| **UEG 登录界面 (Login)** | Screen mode (`off` / `UEG` / `550C`), playback chaining (`独立` / `连播` + dedicated chain BGM), autoplay, voice (`Off / Female / Male` × `EN / ZH`), UEG BGM with voice ducking, ID card &amp; QR editor, preview |
 
 > [!TIP]
 > By default, the 550C intro and UEG sequence are **mutually exclusive** (UEG takes priority when enabled). Switch **播放衔接 (Playback chaining)** under the UEG tab to **连播 (Chain)** for seamless `550C intro → UEG` playback.
@@ -153,7 +153,7 @@ Pair it with the matching console theme from the same suite:
       <b><a href="https://github.com/yannicksong0106/dsh-550c-skin">dsh-550c-skin</a></b>
       &nbsp;·&nbsp;
       <a href="https://www.npmjs.com/package/dsh-550c-skin">npm</a><br>
-      Repaints the entire DeepSeek Harness shell as a 550C console: five WCAG-AA calibrated palettes (White / Amber / Green / Cyan / Paper), CRT scan lines &amp; vignette, decoupled prose typography, and a live right-sidebar point-cloud globe &amp; 16-core telemetry dashboard.<br>
+      Repaints DeepSeek Harness into a classic 550C phosphor console (five WCAG-AA palettes, CRT treatment &amp; 16-core telemetry) or the standalone <b>UEG aerospace workspace</b> (5 dark/light palettes, live Wandering Earth backdrop, 620ms portable identity workbench &amp; interactive photoreal / 32K GPU particle 3D Earth).<br>
       <sub>Both plugins install independently with zero code dependency; whichever loads first creates the shared 550C settings page.</sub>
     </td>
   </tr>
