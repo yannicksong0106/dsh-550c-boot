@@ -11,7 +11,7 @@
 [![npm total](https://img.shields.io/npm/dt/dsh-550c-boot?style=flat-square&label=%E6%80%BB%E4%B8%8B%E8%BD%BD)](https://www.npmjs.com/package/dsh-550c-boot)
 [![Stars](https://img.shields.io/github/stars/yannicksong0106/dsh-550c-boot?style=flat-square&logo=github&label=Stars)](https://github.com/yannicksong0106/dsh-550c-boot/stargazers)
 [![Forks](https://img.shields.io/github/forks/yannicksong0106/dsh-550c-boot?style=flat-square&label=Forks)](https://github.com/yannicksong0106/dsh-550c-boot/forks)
-[![License](https://img.shields.io/github/license/yannicksong0106/dsh-550c-boot?style=flat-square&label=%E8%AE%B8%E5%8F%AF%E8%AF%81)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square)](LICENSE)
 
 [视觉预览](#-视觉预览) · [核心特性](#-核心特性) · [快速安装](#-快速安装) · [设置总览](#-设置总览) · [配套皮肤](#-配套皮肤) · [稳定契约](#-开发者与稳定契约) · [更新日志](CHANGELOG.md)
 
@@ -173,7 +173,7 @@ npm i dsh-550c-boot
 
 ## 📌 已知限制
 
-- **内置女声 / 男声配音**：默认关闭，按需开启后预加载对应语种音色 WAV；音频缺失或受阻时自动回落系统 TTS。
+- **内置女声 / 男声配音**：默认关闭，按需开启后预加载对应语种 Ogg/Opus 音色；音频缺失或受阻时自动回落系统 TTS。
 - **桌面端更新方式**：桌面客户端由宿主独占管理 `desktop` profile，设置页「检查更新」会引导你在 **设置 → 插件** 中安装。
 - **本机曲库存储**：开机音乐与 UEG 背景音乐存于本机浏览器 IndexedDB（单曲上限 200 MB），不跨设备同步；曲目长于片头时按时长自动淡出截断。
 - **音乐冲突治理**：UEG 独立开启时不播 550C 开机音乐；如需 UEG 配乐请启用「UEG 背景音乐」（播报语音时自动 25% 闪避）。连播同曲时无缝续播，异曲时淡出平滑切歌。
@@ -231,6 +231,8 @@ npm i dsh-550c-boot
 
 <div align="center">
 
-MIT © [Ziyang Song](https://github.com/yannicksong0106) · 详见 [CREDITS.md](CREDITS.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+从 0.6.2 起，Ziyang Song 的新增原创内容采用 [MITNC-1.0](LICENSE)。此前按 MIT 发布的内容和第三方贡献保留原许可，详见 [CREDITS.md](CREDITS.md)。
+
+© [Ziyang Song](https://github.com/yannicksong0106) · 详见 [CREDITS.md](CREDITS.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 </div>

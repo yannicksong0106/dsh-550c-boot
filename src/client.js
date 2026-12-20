@@ -63,13 +63,13 @@ const VERSION_GLOBAL = '__dsh550cVersion'
  *
  *   完整档  Web 端实测 14010ms、桌面端 17000ms
  *           （同一个 bundle、同一份 CSS；差在窗口合成开销与 preload 的标题栏重测）
- *   简易档  两端都约 3590ms（实测 3587）
+ *   简易档  1× 时间线为 3950ms（Logo 3050ms + 停留 300ms + 收尾 600ms）
  *
  * 所以常量只当兜底：先按 dataset.platform 选载体，首次播完再把实测值写进
  * localStorage，下次直接用实测值 —— 写死一边必然另一边偏（0.5.1 的教训）。
  */
 const SPLASH_MS = {
-  simple: { web: 3590, desktop: 3590 },
+  simple: { web: 3950, desktop: 3950 },
   full: { web: 14010, desktop: 17000 },
 }
 /** 实测时长的存储键前缀；完整键名 = 前缀 + 档位。 */
@@ -643,10 +643,10 @@ function createOverlaySession(mode, host, dragBand, force) {
     if (record.show !== null) record.show.cancel()
     if (record.enhance !== null) record.enhance()
     if (record.caption !== null) record.caption()
-    host.removeEventListener('click', record.skip)
+    if (host && typeof host.removeEventListener === 'function') host.removeEventListener('click', record.skip)
     window.removeEventListener('keydown', record.onKey, true)
-    dragBand.remove()
-    host.remove()
+    if (dragBand && typeof dragBand.remove === 'function') dragBand.remove()
+    if (host && typeof host.remove === 'function') host.remove()
     if (liveOverlay === record) liveOverlay = null
     // The splash owns the first act and nothing else; the login phase (src/login.js)
     // starts here, from the single exit every path already funnels through. It also
@@ -688,11 +688,18 @@ function createOverlaySession(mode, host, dragBand, force) {
     const fadeRate = Math.max(1, record.speed || DEFAULT_SPEED)
     const fadeMs = Math.round(FADE_MS / fadeRate)
     const stageFadeMs = Math.round(CHAIN_STAGE_FADE_MS / fadeRate)
-    host.style.setProperty('--dsh550c-fade-rate', String(fadeRate))
+    if (host && host.style && typeof host.style.setProperty === 'function') {
+      host.style.setProperty('--dsh550c-fade-rate', String(fadeRate))
+    }
     if (chainingUeg && typeof canHandoffBootToUegMusic === 'function' && canHandoffBootToUegMusic()) {
       handoffBootMusicToUeg()
     } else {
       fadeOutBootMusic(chainingUeg ? stageFadeMs : (reason === 'played' ? BOOT_TAIL_FADE_MS : fadeMs))
+    }
+    // 异常早退（如宿主 DOM / ShadowRoot 异常或 Shift+Esc 旁路）直接拆场，绝不依赖动画淡出计时器。
+    if (reason === 'show-start-failed' || reason === 'bypassed' || !host || !host.classList) {
+      record.dispose()
+      return
     }
     if (chainingUeg) {
       host.classList.add('dsh550c-chain')
@@ -709,7 +716,7 @@ function createOverlaySession(mode, host, dragBand, force) {
             window.clearTimeout(record.chainWaitTimer)
             record.chainWaitTimer = null
           }
-          host.classList.add('dsh550c-chain-reveal')
+          if (host && host.classList) host.classList.add('dsh550c-chain-reveal')
           record.fadeTimer = window.setTimeout(record.dispose, CHAIN_REVEAL_MS + 40)
         }
         record.chainWaitTimer = window.setTimeout(revealUeg, CHAIN_UEG_WAIT_MS)

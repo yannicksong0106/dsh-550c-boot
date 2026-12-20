@@ -65,41 +65,18 @@ for (const [pattern, replacement] of cssRewrites) {
 }
 must(!/(^|\n)\s*(html|body)\b/.test(css), 'stylesheet still targets html/body')
 
-// Keep the faint standby mark until each path's draw-in actually starts.
-// The original .finished rules then take over for the glow beat.
-// --dsh550c-speed (default 1) lets the user speed up or slow down the intro cleanly.
-// Performance fix: disable the parent <g id="logo" filter="url(#despike)"> SVG blur
-// during live animation (rasterizing 32KB of traced paths through feGaussianBlur on
-// every clip-path frame caused 270-334ms main-thread stalls and clipped the neon glow),
-// and isolate #boot / logo SVG onto their own GPU compositor layers.
+// Keep the original paths, despike filter and stagger. CSS durations follow
+// the same playback rate as the timers in createShow().
 css += `
-#boot { contain: layout style paint; will-change: opacity; transform: translateZ(0); transition-duration: calc(.55s / var(--dsh550c-speed, 1)); }
-.boot-stage svg { transform: translateZ(0); will-change: transform, opacity; shape-rendering: geometricPrecision; }
-#logo { filter: none; }
-#logo .dsh550c-reveal {
-  opacity: .08;
-  will-change: clip-path, opacity;
-  animation: dsh550c-wipe calc(600ms / var(--dsh550c-speed, 1)) cubic-bezier(.4,0,.2,1) var(--dsh550c-delay) forwards,
-             dsh550c-brighten calc(350ms / var(--dsh550c-speed, 1)) ease var(--dsh550c-delay) forwards;
-}
-#logo.finished .dsh550c-reveal { opacity: 1; will-change: auto; }
+#boot { transition-duration: calc(.55s / var(--dsh550c-speed, 1)); }
+#logo.finished .white, #logo.finished .red { animation-duration: calc(2.6s / var(--dsh550c-speed, 1)); }
 #app { transition-duration: calc(.5s / var(--dsh550c-speed, 1)); }
 .boot-text.show { animation-duration: calc(.6s / var(--dsh550c-speed, 1)); }
 #final { transition-duration: calc(.52s / var(--dsh550c-speed, 1)), calc(.44s / var(--dsh550c-speed, 1)); }
-@keyframes dsh550c-wipe {
-  from { clip-path: inset(0 100% 0 0); }
-  to { clip-path: inset(0); }
-}
-@keyframes dsh550c-brighten {
-  from { opacity: .08; }
-  to { opacity: 1; }
-}
 `
 
 // ── markup ──────────────────────────────────────────────────────────────────
-// Drop filter="url(#despike)" from <g id="logo"> so Chromium never compiles or
-// rasterizes the full-SVG feGaussianBlur/feComponentTransfer graph on cold boot.
-const bootMarkup = sliceElement(html, '<div id="boot">').replace(' filter="url(#despike)"', '')
+const bootMarkup = sliceElement(html, '<div id="boot">')
 const appMarkup = sliceElement(html, '<div id="app">')
 const dimMarkup = sliceElement(html, '<div id="dim">')
 const finalMarkup = sliceElement(html, '<div id="final">')
@@ -144,24 +121,15 @@ js = js.replace(
 // Popup windows are appended to the stage, not to document.body: they must stay
 // inside the shadow root or the scoped stylesheet would not reach them.
 
-// 4. Let CSS schedule the stagger on one timeline instead of nesting two frame
-//    callbacks per path. Measure geometry before writing styles to the SVG.
-const bootFn = /function playBoot\(\)\{[\s\S]*?\n\}/
-must(bootFn.test(js), 'playBoot() not found')
-js = js.replace(bootFn, `function playBoot(){
-  const logo = $('#logo');
-  const bootText = $('#bootText');
-  const paths = Array.from(logo.querySelectorAll('path'), el => ({ el, x: el.getBBox().x }));
-  paths.sort((a, b) => a.x - b.x);
-  paths.forEach(({ el }, i) => {
-    el.style.setProperty('--dsh550c-delay', scaleMs(250 + i * 300, 0) + 'ms');
-    el.classList.add('dsh550c-reveal');
-  });
-  setTimeout(() => bootText.classList.add('show'), 2400);
-  const totalMs = 250 + paths.length * 300 + 400;
-  setTimeout(() => logo.classList.add('finished'), totalMs);
-  return totalMs + 600;
-}`)
+// 4. Keep playBoot() in the source's 1x milliseconds. Step 5 routes its
+// timers through later(), and start() passes its return value to sleep().
+// Only the inline CSS transition bypasses those two playback-rate helpers.
+const drawTransition = "'clip-path .6s cubic-bezier(.4,0,.2,1), opacity .35s ease'"
+must(js.includes(drawTransition), 'logo transition not found')
+js = js.replace(
+  drawTransition,
+  '`clip-path ${scaleMs(600, 0)}ms cubic-bezier(.4,0,.2,1), opacity ${scaleMs(350, 0)}ms ease`',
+)
 
 // 4b. Scale typing cadence faithfully with playbackRate.
 //     At 1x we keep exact original stride=3 & sleep(speed); at >1x we scale stride

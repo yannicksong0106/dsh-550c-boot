@@ -106,16 +106,16 @@ function runStaticChecks() {
     if (sniff !== null) {
       check('嗅探函数可执行', true, 'sniffAudioMime')
 
-      // 开发态真实文件（不随包发布）：preview/voice/ 里那些 wav。
+      // 随包真实语音文件：preview/voice/ 里 20 条 Ogg/Opus 音频。
       const voiceDir = resolve(root, 'preview/voice')
-      const wavFiles = existsSync(voiceDir)
-        ? readdirSync(voiceDir).filter((name) => name.endsWith('.wav')).sort()
+      const voiceFiles = existsSync(voiceDir)
+        ? readdirSync(voiceDir).filter((name) => name.endsWith('.ogg')).sort()
         : []
-      check('开发态 wav 可选验证', true, wavFiles.length + ' 个')
-      for (const name of wavFiles) {
+      check('内置语音包齐全（20 条 Ogg/Opus）', voiceFiles.length === 20, voiceFiles.length + ' 个')
+      for (const name of voiceFiles) {
         const head = new Uint8Array(readFileSync(resolve(voiceDir, name)).subarray(0, 16))
         const mime = sniff(head)
-        check('真实 wav → audio/wav · ' + name, mime === 'audio/wav', '得到 ' + String(mime))
+        check('真实 ogg → audio/ogg · ' + name, mime === 'audio/ogg', '得到 ' + String(mime))
       }
 
       // 合成文件头：其余格式，外加一个假音频（zip 头）。

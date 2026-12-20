@@ -111,6 +111,22 @@ function probe(mode, file, query, budget, { retiredPreference = false, flags = [
   return JSON.parse(match[1])
 }
 
+/** Probe preview/ueg.html directly in headless Edge/Chrome without modifying ueg.html. */
+function probeUeg(query, budget, flags = []) {
+  const url = `http://127.0.0.1:${String(port)}/preview/ueg.html?${query}`
+  const html = edge(url, [`--virtual-time-budget=${String(budget)}`, '--dump-dom', ...flags])
+  return {
+    hasStage: /<div[^>]*id="stage"/.test(html),
+    stagePlaying: /<div[^>]*class="[^"]*\bstage\b[^"]*\bplay\b[^"]*"[^>]*id="stage"|<div[^>]*id="stage"[^>]*class="[^"]*\bstage\b[^"]*\bplay\b/.test(html),
+    hasGlobe: /<canvas[^>]*id="globe"/.test(html),
+    hasGateButton: /<button[^>]*id="gateButton"/.test(html),
+    hasIdCard: /class="[^"]*\bidcard2\b/.test(html),
+    hasTermBody: /id="termBody"/.test(html),
+    usesOggVoice: /\.ogg`\)/.test(html),
+    hasEarthVideo: /wandering-earth\.webm/.test(html),
+  }
+}
+
 async function waitForServer() {
   for (let attempt = 0; attempt < 50; attempt += 1) {
     try {
@@ -201,6 +217,10 @@ cases.push(['settings rows · skin installed', probe('simple', 'index.html', 'de
 // 5. the shell's failure card keeps its spinner removed: the cover must retire
 //    itself rather than hide the failure (the plugin never materialises here)
 cases.push(['failure card · cover retires itself', probe('simple', 'index-failure.html', 'delay=999999&coverAt=1500', 2500)])
+
+// 6. UEG standalone preview page in real headless browser (Act 1 optical gate + reduced motion)
+cases.push(['ueg · act 1 optical gate', probeUeg('audio=0&voice=female&lang=zh', 2200)])
+cases.push(['ueg · reduced motion render', probeUeg('audio=0&at=5500', 1200, ['--force-prefers-reduced-motion'])])
 
 // screenshots: the card, covered and not, then the splash actually playing
 cases.push(['shot · card state, rows active (expect black cover)', shoot('simple', 'index.html', 'delay=9000', 700, 'card-covered')])
@@ -321,6 +341,23 @@ const EXPECT = {
     bodyLabelPrimary: '#f9fafb',
   },
   'failure card · cover retires itself': { coverApplied: true, coverAfterWatch: false },
+  'ueg · act 1 optical gate': {
+    hasStage: true,
+    stagePlaying: true,
+    hasGlobe: true,
+    hasGateButton: true,
+    hasIdCard: true,
+    hasTermBody: true,
+    usesOggVoice: true,
+    hasEarthVideo: true,
+  },
+  'ueg · reduced motion render': {
+    hasStage: true,
+    hasGlobe: true,
+    hasGateButton: true,
+    hasIdCard: true,
+    hasTermBody: true,
+  },
   // The settings rows, rendered for real by scripts/harness/rows.js: these are the
   // exact strings a user reads, so a wording change has to be deliberate.
   'settings rows · skin installed': {

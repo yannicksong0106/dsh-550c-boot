@@ -11,7 +11,7 @@
 [![npm total](https://img.shields.io/npm/dt/dsh-550c-boot?style=flat-square&label=total%20downloads)](https://www.npmjs.com/package/dsh-550c-boot)
 [![Stars](https://img.shields.io/github/stars/yannicksong0106/dsh-550c-boot?style=flat-square&logo=github&label=Stars)](https://github.com/yannicksong0106/dsh-550c-boot/stargazers)
 [![Forks](https://img.shields.io/github/forks/yannicksong0106/dsh-550c-boot?style=flat-square&label=Forks)](https://github.com/yannicksong0106/dsh-550c-boot/forks)
-[![License](https://img.shields.io/github/license/yannicksong0106/dsh-550c-boot?style=flat-square&label=license)](LICENSE)
+[![License](https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square)](LICENSE)
 
 [Gallery](#-gallery) · [Features](#-features) · [Install](#-install) · [Settings](#-settings-overview) · [Companion Skin](#-companion-skin) · [Contract](#-developer-contract) · [Changelog](CHANGELOG.md)
 
@@ -210,6 +210,8 @@ Third-party plugins may mount into these three slots. There is no orbit slot.
 
 <div align="center">
 
-MIT © [Ziyang Song](https://github.com/yannicksong0106) · Original 550C intro HTML by [Voidpocket](https://github.com/Voidpocket) · See [CREDITS.md](CREDITS.md) &amp; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+Starting with 0.6.2, new original work by Ziyang Song is licensed under [MITNC-1.0](LICENSE). Previously MIT-licensed work and third-party contributions retain their original terms. See [CREDITS.md](CREDITS.md).
+
+© [Ziyang Song](https://github.com/yannicksong0106) · Original 550C intro HTML by [Voidpocket](https://github.com/Voidpocket) · See [CREDITS.md](CREDITS.md) &amp; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
 </div>

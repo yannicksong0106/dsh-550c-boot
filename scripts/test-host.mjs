@@ -327,6 +327,61 @@ console.log('\nplugin wiring')
     paths.join(', '),
   )
   check('both handlers are functions', routes.every((route) => typeof route.handler === 'function'))
+
+  const uegRoute = routes.find((route) => route.path === '/ueg')
+  const updateRoute = routes.find((route) => route.path === '/dsh-550c-boot/update')
+  const applyRoute = routes.find((route) => route.path === '/dsh-550c-boot/update/apply')
+  check('ueg static route allows anonymous auth for DSH 0.3.x', uegRoute?.auth === 'anonymous', String(uegRoute?.auth))
+  check('update routes keep default required auth', updateRoute?.auth === undefined && applyRoute?.auth === undefined)
+  if (uegRoute) {
+    const htmlRes = fakeResponse()
+    uegRoute.handler({ method: 'GET', url: '/ueg/', headers: {} }, htmlRes.res)
+    check('ueg route serves html at /ueg/', htmlRes.out.status === 200 && String(htmlRes.out.headers['content-type']).includes('text/html') && String(htmlRes.out.body).includes('id="gateButton"'))
+
+    const headRes = fakeResponse()
+    uegRoute.handler({ method: 'HEAD', url: '/ueg/', headers: {} }, headRes.res)
+    check('ueg route answers HEAD with 200 and empty body', headRes.out.status === 200 && headRes.out.body === null)
+
+    const postRes = fakeResponse()
+    uegRoute.handler({ method: 'POST', url: '/ueg/', headers: {} }, postRes.res)
+    check('ueg route refuses POST with 405', postRes.out.status === 405, `status ${String(postRes.out.status)}`)
+
+    const badEscRes = fakeResponse()
+    uegRoute.handler({ method: 'GET', url: '/ueg/%E0%A4%A', headers: {} }, badEscRes.res)
+    check('ueg route rejects malformed percent encoding with 400', badEscRes.out.status === 400, `status ${String(badEscRes.out.status)}`)
+
+    const oggRes = fakeResponse()
+    uegRoute.handler({ method: 'GET', url: '/ueg/voice/voice-female-1.ogg', headers: {} }, oggRes.res)
+    const oggBuf = Buffer.isBuffer(oggRes.out.body) ? oggRes.out.body : Buffer.from(String(oggRes.out.body ?? ''))
+    check(
+      'ueg route serves ogg voice with audio/ogg and OggS header',
+      oggRes.out.status === 200 &&
+        oggRes.out.headers['content-type'] === 'audio/ogg' &&
+        oggBuf.subarray(0, 4).toString('ascii') === 'OggS',
+      `status ${String(oggRes.out.status)} ct=${String(oggRes.out.headers['content-type'])}`,
+    )
+
+    const rangeRes = fakeResponse()
+    uegRoute.handler({ method: 'GET', url: '/ueg/assets/wandering-earth.webm', headers: { range: 'bytes=0-1023' } }, rangeRes.res)
+    check(
+      'ueg route supports 206 Range for wandering-earth.webm',
+      rangeRes.out.status === 206 &&
+        rangeRes.out.headers['content-type'] === 'video/webm' &&
+        String(rangeRes.out.headers['content-range']).startsWith('bytes 0-1023/') &&
+        rangeRes.out.headers['accept-ranges'] === 'bytes' &&
+        Buffer.isBuffer(rangeRes.out.body) &&
+        rangeRes.out.body.length === 1024,
+      `status ${String(rangeRes.out.status)} cr=${String(rangeRes.out.headers['content-range'])}`,
+    )
+
+    const traversalRes = fakeResponse()
+    uegRoute.handler({ method: 'GET', url: '/ueg/..%2fpackage.json', headers: {} }, traversalRes.res)
+    check('ueg route blocks encoded path traversal with 403', traversalRes.out.status === 403, `status ${String(traversalRes.out.status)}`)
+
+    const missingRes = fakeResponse()
+    uegRoute.handler({ method: 'GET', url: '/ueg/voice/does-not-exist.ogg', headers: {} }, missingRes.res)
+    check('ueg route returns 404 for missing voice', missingRes.out.status === 404, `status ${String(missingRes.out.status)}`)
+  }
 }
 
 // The settings rows are rendered and asserted by the browser suite
@@ -486,7 +541,8 @@ const FEATURES = [
   ['UEG 背景音乐与人声闪避', 'function duckUegMusic('],
   ['550C → UEG 无缝连播交接', 'dsh550c-chain-reveal'],
   ['连播模式自定义背景音乐', 'function ChainMusicRow()'],
-  ['550C Logo 去滤镜卡顿优化', '#logo { filter: none; }'],
+  ['550C Logo 原始错峰绘制', 'function playBoot()'],
+  ['550C Logo 保留平滑滤镜', 'url(#despike)'],
   ['登录档位白名单', "LOGIN_VALUES = ['off', 'ueg']"],
   ['iframe 头像递送', 'ueg:need-photo'],
   ['iframe 二维码递送', 'ueg:need-qr'],
@@ -554,15 +610,15 @@ check('ueg page stops voice when hidden', uegHtml.includes("document.addEventLis
 check('ueg page catches up when visible again', uegHtml.includes('if (!gateOpened && ready)'))
 check('ueg id card wipes clip-path open instead of staying clipped', uegHtml.includes('.stage.play .idcard2{animation:l-card'))
 check('550c intro scales timing with playback speed', CLIENT.includes('function SpeedRow()') && CLIENT.includes("'--dsh550c-speed'"))
-// UEG 徽记、锁定版式与 MiMo 合成女声/男声 WAV 随包发布；缺失时回落系统 TTS。
+// UEG 徽记、锁定版式与 MiMo 合成女声/男声 Ogg Opus 语音随包发布；缺失时回落系统 TTS。
 for (const asset of ['ueg-seal-white.png', 'ueg-lockup-white.png', 'wandering-earth.webm']) {
   check('ueg page references bundled asset: ' + asset, uegHtml.includes('assets/' + asset))
   check('ueg asset exists on disk: ' + asset, existsSync(resolve(here, '../preview/assets', asset)))
 }
 for (const variant of ['female', 'male', 'zh-female', 'zh-male']) {
   for (let i = 1; i <= 5; i += 1) {
-    const wav = `voice-${variant}-${String(i)}.wav`
-    check('ueg voice wav exists on disk: ' + wav, existsSync(resolve(here, '../preview/voice', wav)))
+    const ogg = `voice-${variant}-${String(i)}.ogg`
+    check('ueg voice ogg exists on disk: ' + ogg, existsSync(resolve(here, '../preview/voice', ogg)))
   }
 }
 check('login voice selector exposes off/female/male', CLIENT.includes("id: 'female', label: '女声'") && CLIENT.includes("id: 'male', label: '男声'"))

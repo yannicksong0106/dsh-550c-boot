@@ -31,4 +31,4 @@
 
 ## 合成配音说明
 
-- `preview/voice/voice-{female,male,zh-female,zh-male}-{1..5}.wav`（20 条中/英双语终端提示音）由维护者使用小米 MiMo TTS（`mimo-v2.5-tts`）针对本插件自撰脚本合成并经母带裁切生成，随包分发；若音频文件缺失或播放受阻，UEG 页面会自动回落至浏览器系统 TTS。
+- `preview/voice/voice-{female,male,zh-female,zh-male}-{1..5}.ogg`（20 条中/英双语 Ogg/Opus 终端提示音）由维护者使用小米 MiMo TTS（`mimo-v2.5-tts`）针对本插件自撰脚本合成并经母带裁切与 Opus 编码生成，随包分发；若音频文件缺失或播放受阻，UEG 页面会自动回落至浏览器系统 TTS。

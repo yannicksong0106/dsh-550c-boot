@@ -253,12 +253,18 @@ const HARNESS_SCRIPT = `
     var host = document.querySelector('.dsh550c-host');
     if (host === null) { write({ overlayMounted: false }); return; }
     var paths = Array.from(host.shadowRoot.querySelectorAll('#logo path'));
-    paths.sort(function (a, b) { return a.getBBox().x - b.getBBox().x; });
-    report.logoStaggered = paths.length > 0 && paths.every(function (path, i) {
-      var style = getComputedStyle(path);
-      return style.animationName === 'dsh550c-wipe, dsh550c-brighten' &&
-        parseFloat(style.animationDelay) === (250 + i * 300) / 1000;
-    });
+    var logo = host.shadowRoot.querySelector('#logo');
+    // Virtual time can run timers without painting every requestAnimationFrame.
+    // Record which path actually starts each wipe before the glow replaces it.
+    var wipes = new Set();
+    if (bootProbe === 'played') {
+      var wipeObserver = new MutationObserver(function (changes) {
+        for (var change of changes) {
+          if (change.target.style.clipPath.includes('100%')) wipes.add(change.target);
+        }
+      });
+      wipeObserver.observe(logo, { subtree: true, attributes: true, attributeFilter: ['style'] });
+    }
     if (bootProbe === 'escape') {
       // Wait for the waveform interval itself, not a machine-dependent phase timestamp.
       var waitForWave = setInterval(function () {
@@ -354,9 +360,17 @@ const HARNESS_SCRIPT = `
       report.intervalsAtFade = liveIntervals.size;
       report.hudVisibleAtFade = host.shadowRoot.querySelector('#app.visible') !== null;
       if (bootProbe === 'played') {
-        var style = getComputedStyle(paths[0]);
-        report.logoGlowingAtFade = /^glow[WR]$/.test(style.animationName) && style.opacity === '1';
-        report.glowPausedAtFade = style.animationPlayState === 'paused';
+        wipeObserver.disconnect();
+        var order = Array.from(wipes);
+        paths.sort(function (a, b) { return a.getBBox().x - b.getBBox().x; });
+        report.logoStaggered = paths.length === 6 && logo.getAttribute('filter') === 'url(#despike)' &&
+          paths.every(function (path, i) { return order[i] === path; });
+        report.logoGlowingAtFade = logo.classList.contains('finished') && paths.every(function (path) {
+          return getComputedStyle(path).animationName === (path.classList.contains('red') ? 'glowR' : 'glowW');
+        });
+        report.glowPausedAtFade = paths.every(function (path) {
+          return getComputedStyle(path).animationPlayState === 'paused';
+        });
       }
       if (bootProbe === 'playedFull') {
         rewriteObserver.disconnect();

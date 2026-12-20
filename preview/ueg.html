@@ -2286,7 +2286,7 @@ var barsSettleAt = 0
   const VOICE_BROKEN = new Set()
   if (AUDIO_ON && at === null) {
     for (let i = 1; i < VOICE_LINES.length; i += 1) {
-      const clip = new Audio(`${VOICE_DIR}voice-${VOICE_PREFIX}-${String(i)}.wav`)
+      const clip = new Audio(`${VOICE_DIR}voice-${VOICE_PREFIX}-${String(i)}.ogg`)
       clip.preload = 'auto'
       clip.addEventListener('error', () => { VOICE_BROKEN.add(i) }, { once: true })
       VOICE_BANK[i] = clip
@@ -2350,7 +2350,7 @@ var barsSettleAt = 0
       speakLine(n)
       return
     }
-    const audio = VOICE_BANK[n] ?? new Audio(`${VOICE_DIR}voice-${VOICE_PREFIX}-${String(n)}.wav`)
+    const audio = VOICE_BANK[n] ?? new Audio(`${VOICE_DIR}voice-${VOICE_PREFIX}-${String(n)}.ogg`)
     VOICE_BANK[n] = audio
     try { audio.currentTime = 0 } catch { /* 尚未加载元数据 */ }
     activeAudio = audio

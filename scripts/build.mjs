@@ -37,7 +37,9 @@ const PLUGIN_ID = 'dsh-550c-boot'
 // （releaseFirstFrame / mountSplashSafely），UEG 守卫与片头挂载都直接调它。
 // src/music-store.js 必须排在 music.js 之前：music.js 的读写接口直接调它的
 // putBgmBlob / getBgmBlob / migrateLegacyBgmLibrary。
-const PARTS = ['src/state.js', 'src/page-contract.js', 'src/boot-failsafe.js', 'src/assets.js', 'src/show.js', 'src/enhance.js', 'src/panel.js', 'src/music-store.js', 'src/music.js', 'src/login-css.js', 'src/login-ueg.js', 'src/login-gate.js', 'src/login-themes.js', 'src/login.js', 'src/rows.js', 'src/client.js']
+// src/music-ui.js 紧接在 music.js 之后：设置页组件树（MusicRow / UegMusicRow / ChainMusicRow）
+// 消费 music.js 暴露的读写与播放接口。
+const PARTS = ['src/state.js', 'src/page-contract.js', 'src/boot-failsafe.js', 'src/assets.js', 'src/show.js', 'src/enhance.js', 'src/panel.js', 'src/music-store.js', 'src/music.js', 'src/music-ui.js', 'src/login-css.js', 'src/login-ueg.js', 'src/login-gate.js', 'src/login-themes.js', 'src/login.js', 'src/rows.js', 'src/client.js']
 
 // 行尾必须先归一化：Windows 检出是 CRLF，空行读出来是 "\r"（长度 1），
 // 会被下面的缩进逻辑当成非空行补上 \t\t；Linux 检出是 LF，空行是 ""（长度 0），不补。
